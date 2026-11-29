@@ -350,6 +350,18 @@ Everything the add-on writes into the rhythm list is English. Empty *Rhythm list
 Other libraries only show warnings, unless the level is `trace`. HTTP headers and the configured keys, tokens and
 passwords never appear in the log.
 
+### Models
+
+At start the log says which models run, e.g.
+`Models: Claude Haiku 5.5 (claude-haiku-5-5) | STT gpt-4o-transcribe | TTS gpt-4o-mini-tts, voice onyx`.
+*Claude model*, *Speech recognition model*, *Speech output model* and *Voice* are checked once at start: spaces are
+stripped, an empty field is the default, then Anthropic and OpenAI are asked whether the model exists and the voice
+is checked against the voices of the speech output model. A wrong value (a typo like `claude-sonet-5`, `haiku`) does
+not stop BrainCall: the log shows an ERROR with the field, the value and what is allowed, the *notify services* get a
+message, and the default (`claude-haiku-5-5`, `gpt-4o-transcribe`, `gpt-4o-mini-tts`, `onyx`) is used and written
+into this configuration page, so the wrong value does not come back at the next start. If Anthropic or OpenAI cannot
+be asked (network, key, a server error), the log shows a WARNING and the value is used as configured.
+
 ## Updates
 
 A new add-on version appears as an update in Home Assistant. Installing it rebuilds the image from the

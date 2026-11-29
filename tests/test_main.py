@@ -2009,3 +2009,43 @@ def test_state_events_are_queued_in_the_order_of_their_snapshots(main, events, m
     assert events["state"][-1]["line"] == "in_call"
     main.set_line(main.IDLE)
     main.state_events.join()
+
+
+def test_wrong_models_are_notified_once_home_assistant_runs(main, events, monkeypatch):
+    """#108: the wrong model settings go to notify_services, after Home Assistant has finished starting."""
+    states = iter([RuntimeError("starting"), False, True])
+
+    def core_running():
+        state = next(states)
+        if isinstance(state, Exception):
+            raise state
+        return state
+
+    monkeypatch.setattr(main.ha, "base", "http://ha/api")  # enabled
+    monkeypatch.setattr(main.ha, "core_running", core_running)
+    main.notify_models(["claude_model 'claude-sonet-5' not found, using claude-haiku-5-5 (saved in the settings)"],
+                       pause=0)
+    assert events["notify"] == [("notify.phone", "Brain Call: Modell-Einstellung falsch",
+                                 "claude_model 'claude-sonet-5' not found, using claude-haiku-5-5 "
+                                 "(saved in the settings)")]
+
+
+def test_wrong_models_without_home_assistant(main, events):
+    assert main.ha.enabled is False
+    main.notify_models(["x"], pause=0)
+    assert events["notify"] == []
+
+
+def test_start_checks_the_models(main, monkeypatch):
+    """main() checks the models before anything speaks and notifies what was wrong."""
+    seen = {}
+
+    def check(cfg, client, http):
+        seen["args"] = (cfg, client, http)
+        raise SystemExit  # stops the start right after the check
+
+    monkeypatch.setattr(main.models, "check", check)
+    monkeypatch.setattr(main, "incomplete", lambda: [])
+    with pytest.raises(SystemExit):
+        main.main()
+    assert seen["args"] == (main.cfg, main.brain.client, main.speech.http)
