@@ -173,6 +173,11 @@ busy = threading.Lock()
 sip_failed: dict = {}
 abandoned: set = set()  # Call-IDs of outbound calls given up while ringing (a late 200 OK gets hung up)
 answer_lock = threading.Lock()  # a 200 OK is handled either before a call is given up or as a late answer
+# the call of a task on the line right now (#107): cancelling the task stops ringing or hangs up the conversation
+task_call: dict = {"id": "", "session": None, "stop": threading.Event()}
+task_call_lock = threading.Lock()
+# a waiting notice and the report of a cancel never cross: the notice is sent only while the task really waits
+report_lock = threading.Lock()
 OWNER = (cfg.owner_name or "").strip()
 OWNER_FIRST = OWNER.split()[0] if OWNER else ""
 MAX_BODY = 64 * 1024
@@ -581,10 +586,54 @@ def _ringing(call) -> bool:
     return call.state in (CallState.DIALING, CallState.RINGING) and call.call_id not in sip_failed
 
 
-def _wait_ringing(call, seconds: float):
+def _wait_ringing(call, seconds: float, stop: threading.Event | None = None):
     deadline = time.monotonic() + seconds
-    while _ringing(call) and time.monotonic() < deadline:
+    while _ringing(call) and time.monotonic() < deadline and not (stop is not None and stop.is_set()):
         time.sleep(0.2)
+
+
+def _task_call_begins(task: dict):
+    """Marks the call of this task (just claimed) as the one on the line; cancelled already: stopped right away."""
+    stop = threading.Event()
+    with task_call_lock:
+        task_call.update(id=task["id"], session=None, stop=stop)
+    if (task_store.get(task["id"]) or {}).get("status") == tasks.CANCELLED:
+        stop.set()
+
+
+def _task_stop(task: dict | None) -> threading.Event:
+    """The event set when the task of this call is cancelled (never for a call without a task)."""
+    with task_call_lock:
+        return task_call["stop"] if task and task_call["id"] == task["id"] else threading.Event()
+
+
+def _task_session(session) -> bool:
+    """The conversation of the task's call began; False if the task was cancelled before (then it is not held)."""
+    with task_call_lock:
+        task_call["session"] = session
+        return not task_call["stop"].is_set()
+
+
+def _task_call_ends():
+    with task_call_lock:
+        task_call.update(id="", session=None, stop=threading.Event())
+
+
+def stop_task_call(task_id: str) -> str:
+    """The task was cancelled while its call runs (#107): ringing is given up, a conversation hung up. Returns
+    what was done ("" if no call of this task is on the line)."""
+    with task_call_lock:
+        if not task_id or task_call["id"] != task_id:
+            return ""
+        task_call["stop"].set()
+        session = task_call["session"]
+    if session is None:
+        log.info("Task %s cancelled: the call is given up", task_id)
+        return "given up"
+    log.info("Task %s cancelled: hanging up its call", task_id)
+    session.transcript.append("[Call ended by the phone system: the requester cancelled the task]")
+    session.hangup()
+    return "hung up"
 
 
 def outbound(number: str, message: str, task: dict | None = None):
@@ -595,18 +644,25 @@ def outbound(number: str, message: str, task: dict | None = None):
     session = None
     answered = False
     call = None
+    stop = _task_stop(task)
     try:
         refusal = tasks.number_refusal(cfg, number)
         if refusal:
             log.warning("Not calling %s: %s", number, refusal)
             return None
+        if stop.is_set():
+            log.info("Not calling %s: the task was cancelled", number)
+            return None
         dial = norm(number)  # the complete number, without spaces or dashes (they would cut it off in the INVITE)
         log.info("Calling %s (reason: %s)", dial, message or "-")
         set_line(DIALING, number, caller, "out")
         call = phone.call(dial)
-        _wait_ringing(call, float(cfg.ring_timeout))
+        _wait_ringing(call, float(cfg.ring_timeout), stop)
         if _ringing(call):
-            log.info("Not answered after %ss, cancelling", cfg.ring_timeout)
+            if stop.is_set():
+                log.info("Task cancelled while ringing, cancelling the call")
+            else:
+                log.info("Not answered after %ss, cancelling", cfg.ring_timeout)
             for wait in (0.5, 1, 2, 4):  # UDP: repeat until the FRITZ!Box answers with 487 Request Terminated
                 fritz_sip.cancel(phone.sip, call.call_id)
                 _wait_ringing(call, wait)
@@ -618,10 +674,15 @@ def outbound(number: str, message: str, task: dict | None = None):
         if call.state != CallState.ANSWERED:
             log.warning("Call rejected: SIP %s", sip_failed.get(call.call_id, call.state.value))
             return None
+        if stop.is_set():  # cancelled just as it was answered: hung up below, nobody was talked to
+            return None
         answered = True
         set_line(IN_CALL, number, caller, "out")
         session = CallSession(call, brain, speech, cfg, phrase_cache)
         access = caller["access"] if caller else GUEST
+        if task and not _task_session(session):
+            session.hangup()
+            return session
         session.run(outbound=True, message=message, caller=number,
                     language=(task or {}).get("language") or lang_for(caller),
                     access=access, caller_name=caller_name(caller),
@@ -647,6 +708,8 @@ def outbound(number: str, message: str, task: dict | None = None):
                     except Exception:  # noqa: BLE001
                         log.exception("Hanging up the cancelled call failed")
                 phone.calls.pop(call.call_id, None)  # pyVoIP never drops unanswered calls -> RTP port stays taken
+        if task:
+            _task_call_ends()
         set_line(IDLE)
         finish(answered, number, started, session, message, caller, inbound=False)
         busy.release()
@@ -708,6 +771,12 @@ def settle_task(task: dict, session):
     waiting for a call back (also after a message on the mailbox), or the end with its report."""
     try:
         now = datetime.now(timezone.utc)
+        if task_store.get(task["id"])["status"] == tasks.CANCELLED:
+            # cancelled while the call ran (#107): no follow-up; what was said stays in the history; reported already
+            if session is not None and session.caller_turns:
+                task_store.record_step(task["id"], session.transcript, "talked",
+                                       "Hung up: the requester cancelled the task during the call.")
+            return
         if session is None or not session.caller_turns:
             done = task_store.not_reached(task["id"], "no answer" if session is None else "nothing said", now)
         elif session.mailbox and not session.message_left:
@@ -740,17 +809,36 @@ def settle_task(task: dict, session):
                 done = task_store.not_reached(task["id"], "mailbox", now)
             elif status in (tasks.LEFT, tasks.WAIT):
                 done = task_store.wait(task["id"], result, "message left" if status == tasks.LEFT else "talked")
-                report_waiting(done)
+                with report_lock:  # not when cancelled meanwhile, also not just now: that reports itself
+                    if (task_store.get(task["id"]) or {}).get("status") == tasks.WAITING:
+                        report_waiting(done)
             elif status == tasks.NEXT:
                 nxt = result["next_call"]
                 done = task_store.plan_next(task["id"], nxt["number"], nxt["not_before"], nxt["until"],
                                             {**result, "status": "partial"})
             else:
                 done = task_store.finish(task["id"], {**result, "status": status})
-        if done["status"] in tasks.FINAL:
+        if done["status"] in tasks.FINAL and done["status"] != tasks.CANCELLED:  # a cancel reports itself
             report_task(done)
     except Exception:  # noqa: BLE001
         log.exception("Task %s failed", task.get("id"))
+
+
+def task_cancelled(task: dict, running: bool):
+    """TaskStore.on_cancel (#107), from wherever it was cancelled (task_edit on the phone or in Brain Assist,
+    DELETE /api/tasks/<id>, Brain Assist's to-do list): a call of it on the line is stopped, the task reported
+    (notification and event, no call back) in the background."""
+    if running:
+        stop_task_call(task["id"])
+
+    def report():
+        with report_lock:  # after a waiting notice that is being sent, never before it
+            report_task(task)
+    threading.Thread(target=report, name="task report", daemon=True).start()
+
+
+if task_store is not None:
+    task_store.on_cancel = task_cancelled
 
 
 def run_tasks():
@@ -768,6 +856,7 @@ def run_tasks():
             busy.release()
     if task is None:
         return
+    _task_call_begins(task)
     phone = config.phone_of(tasks.contact_of(cfg, task), task["number"], cfg.country_code)
     log.info("Task %s: calling %s (%s%s), attempt %d, step %d", task["id"], task["name"] or "?", task["number"],
              f", {phone}" if phone else "", task["tries"], len(task["steps"]) + 1)
@@ -860,6 +949,8 @@ def on_incoming(call):
     set_line(RINGING, number, caller, "in")
     if task_store is not None:  # someone we tried to reach for a task calls back: the task goes on in this call
         task = task_store.claim_callback(number, datetime.now(timezone.utc))
+        if task:
+            _task_call_begins(task)
     rights = caller["access"] if caller else GUEST
     name = caller_name(caller)
     instructions = caller["instructions"] if caller else ""
@@ -873,6 +964,9 @@ def on_incoming(call):
         call.answer()
         set_line(IN_CALL, number, caller, "in")
         session = CallSession(call, brain, speech, cfg, phrase_cache)
+        if task and not _task_session(session):  # cancelled while it rang
+            session.hangup()
+            return
         session.run(outbound=False, caller=number, access=rights,
                     language=(task or {}).get("language") or lang_for(caller),
                     caller_name=name, instructions=instructions,
@@ -881,6 +975,8 @@ def on_incoming(call):
     except Exception:  # noqa: BLE001
         log.exception("Incoming call failed")
     finally:
+        if task:
+            _task_call_ends()
         set_line(IDLE)
         finish(True, number, started, session, f"incoming (access {access})", caller, inbound=True,
                for_task=bool(task))
@@ -1338,8 +1434,7 @@ class Handler(BaseHTTPRequestHandler):
         error = task_store.cancel(task_id)
         if error:
             return self._send(404 if error == "not found" else 409, {"error": error})
-        self._send(200, {"status": "cancelled"})
-        report_task(task_store.get(task_id))  # notification and event like every finished task, no call back
+        self._send(200, {"status": "cancelled"})  # task_cancelled reports it and hangs up a running call
 
     def _plan_task(self, body: dict):
         """POST /tasks: plans a call with a task. Without a plan (goal) Claude makes one from the task text.

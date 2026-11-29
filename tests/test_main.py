@@ -997,6 +997,7 @@ def planned(main, events, monkeypatch, tmp_path):
     monkeypatch.setattr(main.brain, "contacts", book)
     store = tasks.TaskStore(tmp_path / "tasks.json", main.cfg)
     store.on_change = main.announce_task
+    store.on_cancel = main.task_cancelled
     monkeypatch.setattr(main, "task_store", store)
     monkeypatch.setattr(main.brain, "tasks", store)
     monkeypatch.setattr(main, "sip_status", lambda: PhoneStatus.REGISTERED)
@@ -1021,6 +1022,7 @@ def planned(main, events, monkeypatch, tmp_path):
         return store.add(task)
 
     ctx.add = add
+    ctx.real_outbound = main.outbound
     ctx.result = {"status": "done", "summary": "Tisch um 19 Uhr reserviert.", "answers": {"Uhrzeit": "19:00"}}
     monkeypatch.setattr(main, "outbound", outbound)
     monkeypatch.setattr(main.brain, "follow_up", follow_up)
@@ -1324,6 +1326,117 @@ def test_tasks_api(server, planned):
     assert server("DELETE", f"/tasks/{task['id']}")[0] == 409
     assert server("DELETE", "/tasks/nope")[0] == 404
     assert server("DELETE", "/call")[0] == 404
+
+
+class _Hangable:
+    """A session on the line that only records being hung up (CallSession.hangup)."""
+    def __init__(self):
+        self.transcript, self.hung_up = ["Seeblick: Guten Tag."], False
+
+    def hangup(self):
+        self.hung_up = True
+
+
+def test_a_running_task_is_cancelled_from_the_to_do_list_and_its_call_hung_up(server, planned, main):
+    """#107: Brain Assist's to-do list deletes the task (DELETE /api/tasks/<id>) while its call runs."""
+    task = planned.add()
+    running = planned.store.claim(main.datetime.now().astimezone())
+    main._task_call_begins(running)
+    session = _Hangable()
+    assert main._task_session(session)
+    try:
+        assert server("DELETE", f"/api/tasks/{task['id']}") == (200, {"status": "cancelled"})
+        assert session.hung_up and main.task_call["stop"].is_set()
+        assert session.transcript[-1] == "[Call ended by the phone system: the requester cancelled the task]"
+    finally:
+        main._task_call_ends()
+    assert wait_for(lambda: planned.events["notify"])
+    assert planned.events["notify"] == [("notify.phone", "Auftrag Anruf bei Seeblick: abgebrochen",
+                                         "Cancelled by the requester while a call was running (hung up).")]
+    # the call ends: no follow-up, what was said stays in the history, no second report
+    planned.result = {"status": "done", "summary": "Tisch reserviert."}
+    # only a greeting, nothing answered (unanswered): what was said is kept all the same
+    main.settle_task(running, talked("Seeblick: Guten Tag.", unanswered=True))
+    done = planned.store.get(task["id"])
+    assert done["status"] == "cancelled" and planned.followed == []
+    assert done["steps"][-1]["result"] == "Hung up: the requester cancelled the task during the call."
+    time.sleep(0.1)
+    assert len(planned.events["notify"]) == 1 and planned.dialed == []  # no call back either
+
+
+@pytest.mark.parametrize("status", ["done", "wait"])
+def test_a_cancel_during_the_follow_up_is_kept(main, planned, monkeypatch, status):
+    """Cancelled while the evaluation ran: its result is not applied and not reported again (also not as waiting)."""
+    task = planned.add()
+    running = planned.store.claim(main.datetime.now().astimezone())
+
+    def follow_up(t, transcript, actions=None, mailbox=False):
+        planned.store.cancel(t["id"])
+        return {"status": status, "summary": "Tisch reserviert."}
+    monkeypatch.setattr(main.brain, "follow_up", follow_up)
+    main.settle_task(running, talked())
+    assert planned.store.get(task["id"])["status"] == "cancelled"
+    assert wait_for(lambda: planned.events["notify"])
+    time.sleep(0.1)
+    assert [n[1] for n in planned.events["notify"]] == ["Auftrag Anruf bei Seeblick: abgebrochen"]
+
+
+def test_a_cancel_right_after_the_task_began_to_wait_sends_no_waiting_notice(main, planned, monkeypatch):
+    """Review of #109: TaskStore.wait returned "waiting", the cancel comes before the notice is sent."""
+    task = planned.add()
+    running = planned.store.claim(main.datetime.now().astimezone())
+    wait = planned.store.wait
+
+    def wait_then_cancel(*a, **kw):
+        done = wait(*a, **kw)
+        planned.store.cancel(task["id"])
+        return done
+    monkeypatch.setattr(planned.store, "wait", wait_then_cancel)
+    planned.result = {"status": "wait", "summary": "Ruft zurück."}
+    main.settle_task(running, talked())
+    assert wait_for(lambda: planned.events["notify"])
+    time.sleep(0.1)
+    assert [n[1] for n in planned.events["notify"]] == ["Auftrag Anruf bei Seeblick: abgebrochen"]
+
+
+def test_a_task_cancelled_while_it_rings_is_given_up(main, events, monkeypatch, planned):
+    from pyVoIP.VoIP import CallState
+    cancels = []
+    task = planned.add()
+    running = planned.store.claim(main.datetime.now().astimezone())
+    main._task_call_begins(running)
+    ringing = _Call(CallState.RINGING)
+
+    def cancel(sip, cid):  # the FRITZ!Box answers the CANCEL with 487: the call has ended
+        cancels.append(cid)
+        ringing.state = CallState.ENDED
+    monkeypatch.setattr(main.fritz_sip, "cancel", cancel)
+
+    def call(number):
+        threading.Timer(0.3, planned.store.cancel, args=(task["id"],)).start()
+        return ringing
+    monkeypatch.setattr(main, "phone", SimpleNamespace(call=call, calls={}, sip=SimpleNamespace(pending_invites={})))
+    monkeypatch.setattr(main, "finish", lambda *a, **kw: None)
+    monkeypatch.setitem(main.cfg, "ring_timeout", 30)
+    assert main.busy.acquire(blocking=False)
+    started = time.monotonic()
+    assert planned.real_outbound(running["number"], "test", running) is None
+    assert time.monotonic() - started < 5 and cancels == ["cid-100"]  # not the 30 s of ring_timeout
+    assert main.task_call["id"] == "" and not main.busy.locked()
+
+
+def test_a_task_cancelled_before_dialing_is_not_called(main, events, monkeypatch, planned):
+    task = planned.add()
+    running = planned.store.claim(main.datetime.now().astimezone())
+    planned.store.cancel(task["id"])
+    main._task_call_begins(running)  # registered after the cancel: stopped at once
+    dialed = []
+    monkeypatch.setattr(main, "phone", SimpleNamespace(call=dialed.append, calls={},
+                                                       sip=SimpleNamespace(pending_invites={})))
+    monkeypatch.setattr(main, "finish", lambda *a, **kw: None)
+    assert main.busy.acquire(blocking=False)
+    assert planned.real_outbound(running["number"], "test", running) is None and dialed == []
+    assert not main.busy.locked()
 
 
 def wait_for(check, tries=100):

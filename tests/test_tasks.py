@@ -471,12 +471,40 @@ def test_no_call_after_the_window_or_to_a_number_that_opted_out(store):
     assert store.claim(NOON) is not None
 
 
-def test_cancel_only_planned_tasks(store):
+def test_cancel_only_open_tasks(store):
     t = store.add(build())
     assert store.cancel("nope") == "not found"
     assert store.cancel(t["id"]) == "" and store.get(t["id"])["status"] == "cancelled"
     assert store.cancel(t["id"]) == "task is cancelled"
     assert store.claim(NOON) is None
+
+
+def test_a_running_task_can_be_cancelled_and_its_call_changes_nothing_after(store):
+    """#107: cancelled while its call runs; on_cancel is told (main.py hangs up), the call's outcome is not applied."""
+    told = []
+    store.on_cancel = lambda t, running: told.append((t["status"], running))
+    t = store.add(build())
+    store.claim(NOON)
+    assert store.cancel(t["id"]) == ""
+    done = store.get(t["id"])
+    assert done["status"] == "cancelled" and done["attempts"][-1]["outcome"] == "cancelled"
+    assert done["result"]["summary"] == "Cancelled by the requester while a call was running (hung up)."
+    assert told == [("cancelled", True)]
+    later = NOON + timedelta(minutes=1)
+    assert store.not_reached(t["id"], "no answer", later)["status"] == "cancelled"
+    assert store.wait(t["id"], {"status": "wait", "summary": "x"})["status"] == "cancelled"
+    assert store.plan_next(t["id"], "045421234", later, None, {"summary": "x"})["status"] == "cancelled"
+    assert store.finish(t["id"], {"status": "done", "summary": "x"})["status"] == "cancelled"
+    assert store.get(t["id"])["result"]["summary"].startswith("Cancelled by the requester")
+    assert store.claim(later) is None
+
+
+def test_cancelling_a_planned_task_tells_that_no_call_runs(store):
+    told = []
+    store.on_cancel = lambda t, running: told.append(running)
+    t = store.add(build())
+    assert store.cancel(t["id"]) == "" and told == [False]
+    assert store.get(t["id"])["result"]["summary"] == "Cancelled by the requester."
 
 
 def test_do_not_call_list(store):
@@ -1373,3 +1401,95 @@ def test_granted_days_start_today_in_the_configured_timezone(monkeypatch):
     days, first = b._granted_days({"calendar_from": (today - timedelta(days=5)).isoformat(),
                                    "calendar_to": (today + timedelta(days=2)).isoformat()})
     assert (days, first) == (3, today.isoformat())
+
+
+# ---------------------------------------------------------------- the requester cancels a task (#107)
+def test_a_task_is_cancelled_only_after_a_yes(brain, conversation, today):
+    t = waiting_task(brain)
+    args = {"action": "cancel", "task": "Seeblick"}
+    turn(brain, conversation, message(task_edit(**args, confirmed=True)), message("Soll ich?"))
+    asked = last_result(conversation)
+    assert asked.startswith("NOT cancelled yet. Ask briefly whether you should really cancel the task with "
+                            "Restaurant Seeblick") and f"task {t['id']} and confirmed=true" in asked
+    assert brain.tasks.get(t["id"])["status"] == "waiting"  # confirmed=true alone is no yes
+    conversation.append({"role": "user", "content": "Ja, stopp das."})
+    turn(brain, conversation, message(task_edit(action="cancel", task=t["id"], confirmed=True)), message("Erledigt."))
+    assert last_result(conversation).startswith("Cancelled: the task with Restaurant Seeblick is stopped")
+    assert brain.tasks.get(t["id"])["status"] == "cancelled"
+
+
+def test_cancelling_a_running_task_hangs_up_its_call(brain, conversation, today):
+    told = []
+    brain.tasks.on_cancel = lambda t, running: told.append(running)
+    t = brain.tasks.add(build())
+    brain.tasks.claim(NOON)
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick")), message("Soll ich?"))
+    assert "a call of it is running right now and would be hung up" in last_result(conversation)
+    conversation.append({"role": "user", "content": "Ja."})
+    turn(brain, conversation, message(task_edit(action="cancel", task=t["id"], confirmed=True)), message("Gut."))
+    assert "Its call that was running is hung up." in last_result(conversation)
+    assert brain.tasks.get(t["id"])["status"] == "cancelled" and told == [True]
+
+
+def test_what_cannot_be_cancelled_is_said_plainly(brain, conversation, today):
+    turn(brain, conversation, message(task_edit(action="cancel")), message("…"))
+    assert last_result(conversation) == "Not cancelled: name the task (whom it calls, or its id)."
+    turn(brain, conversation, message(task_edit(action="cancel", task="Mark")), message("…"))
+    assert last_result(conversation) == "Not cancelled: no such task (task_edit status shows them)."
+    t = brain.tasks.add(build())
+    brain.tasks.finish(t["id"], {"status": "done", "summary": "Reserviert."})
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick")), message("…"))
+    assert last_result(conversation) == ("Nothing to cancel: the task with Restaurant Seeblick has already ended "
+                                         "(done). Tell the person.")
+    brain.tasks.add(build())
+    brain.tasks.add(build(goal="Ask for the opening hours"))
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick")), message("…"))
+    assert last_result(conversation).startswith("Not cancelled: several open tasks fit:")
+
+
+def test_the_prompt_and_the_tool_know_cancel(brain):
+    assert "cancel" in tasks.TOOL_TASK_EDIT["input_schema"]["properties"]["action"]["enum"]
+    import brain as brain_mod
+    for prompt in (brain_mod.TASKS_PROMPT, brain_mod.TASKS_PROMPT_ASSIST):
+        assert "task_edit cancel stops an open task" in prompt and "Never say a task cannot be stopped" in prompt
+
+
+def test_after_a_first_try_the_admin_asks_and_cancels(brain, conversation, today):
+    """The usual case (#107): one attempt reached nobody, the next one is planned; "Was ist da los?" -> "bitte
+    abbrechen": the task ends and is not called again."""
+    t = brain.tasks.add(build(retries=2))
+    brain.tasks.claim(NOON)
+    brain.tasks.not_reached(t["id"], "no answer", NOON)
+    turn(brain, conversation, message(task_edit(action="status", task="Seeblick")), message("…"))
+    status = last_result(conversation)
+    assert "planned" in status and "next call from 2026-11-10 12:15" in status and "nobody reached yet" in status
+    conversation.append({"role": "user", "content": "Bitte abbrechen."})
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick")), message("Wirklich?"))
+    conversation.append({"role": "user", "content": "Ja."})
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick", confirmed=True)), message("Ok."))
+    assert last_result(conversation).startswith("Cancelled: the task with Restaurant Seeblick is stopped")
+    assert brain.tasks.get(t["id"])["status"] == "cancelled"
+    assert brain.tasks.claim(NOON + timedelta(minutes=20)) is None
+
+
+
+def test_a_follow_up_does_nothing_more_once_the_task_is_cancelled(brain, ha):
+    """Review of #109: cancelled while the evaluation waits for the model, no further tool runs."""
+    task = brain.tasks.add(build(follow_up=[{"step": "Termin eintragen", "tool": "ha_create_event"}]))
+    brain.tasks.claim(NOON)
+    msgs = [message(tool("ha_create_event", title="Seeblick", start="2026-11-10T19:00", confirmed=True)),
+            message(tool("task_result", id_="t2", status="done", summary="Eingetragen."))]
+    fake = Fake(*msgs)
+    create = fake.create
+
+    def cancel_on_answer(**kw):
+        answer = create(**kw)
+        brain.tasks.cancel(task["id"])  # the requester cancels while the model answered
+        return answer
+    brain.client = SimpleNamespace(messages=SimpleNamespace(create=cancel_on_answer))
+    result = brain.follow_up(brain.tasks.get(task["id"]), ["Seeblick: Ja, 19 Uhr geht."], [])
+    assert result["summary"] == "Follow-up stopped: the task was cancelled." and ha.calls == []
+    assert len(fake.requests) == 1
+    brain.client = SimpleNamespace(messages=Fake(*msgs))
+    brain.follow_up(brain.tasks.get(task["id"]), ["Seeblick: Ja."], [])
+    assert brain.client.messages.requests == []  # cancelled before: the model is not even asked

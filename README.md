@@ -477,7 +477,8 @@ and then wins: `goal`, `questions`, `may_share`, `may_accept`, `calendar_from` /
 `ask_requester` (questions for the call back, see below), `retries` (default 2), `leave_message`, `call_back` (needs
 a requester with a number), `language`, `previous_task`
 (see below). `GET /api/tasks` lists all tasks, `GET /api/tasks/<id>` shows one with its `contact_id` and `steps`,
-`DELETE /api/tasks/<id>` cancels a planned or waiting one. Every change of a task's status (planned, running, planned
+`DELETE /api/tasks/<id>` cancels an open one (planned, waiting, or running: its call is given up or hung up, the
+evaluation of that call is skipped). Every change of a task's status (planned, running, planned
 again, waiting, final) fires the event `braincall_task_updated` (`id`, `status`, `number`, `name`, `goal`,
 `requester`, `requester_ha_user`, `next_try`, `attempts`, `contact`, `steps`): Brain Assist's to-do list follows it
 without asking all the time.
@@ -519,6 +520,11 @@ directions, and every call knows what happened before.
   `call` (default) the task is called again, without it the step waits for the next call or call back. A running or
   finished task gets no step; for a finished one Claudine plans a new call with `previous_task`, so the new call knows
   the old history (kept as a copy with the new task).
+- *The requester cancels.* "Stopp den Auftrag beim Restaurant" (`task_edit` with `cancel`, phone and Brain Assist):
+  asked back first, cancelled only after a yes. Works for planned, waiting and running tasks: a call that is ringing
+  is given up, a conversation hung up (what was said stays in the history, nothing is followed up). The report comes
+  as for every finished task (`cancelled`, no call back). The same with `DELETE /api/tasks/<id>` and Brain Assist's
+  to-do list.
 - *Limit.* `task_max_steps` (default 6): calls that reached someone plus steps of the requester. The last step can
   only end the task; what is open is reported.
 

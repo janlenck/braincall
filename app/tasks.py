@@ -20,10 +20,11 @@ log = logging.getLogger("tasks")
 PLANNED, RUNNING = "planned", "running"
 WAITING = "waiting"       # open, waiting for a call back until not_after (#92), e.g. after a message on the mailbox
 NO_REPLY = "no_reply"     # waited until not_after, nobody called back
+CANCELLED = "cancelled"   # by the requester (task_edit cancel, DELETE /api/tasks/<id>, Brain Assist's to-do list)
 WAIT = "wait"             # what the evaluation reports for "wait for a call back"
 NEXT = "next_call"        # what the evaluation reports for "call again" (tool next_call)
 LEFT = "message_left"     # a message on the mailbox: before #92 a final status, now a step that makes the task wait
-FINAL = ("done", "partial", "failed", "not_reached", LEFT, "cancelled", NO_REPLY)
+FINAL = ("done", "partial", "failed", "not_reached", LEFT, CANCELLED, NO_REPLY)
 REPORTED = ("done", "partial", "failed", "not_reached", LEFT, WAIT)  # what task_result may report
 KEEP_DAYS = 30            # finished tasks stay in tasks.json this long
 DEFAULT_WINDOW_H = 24     # a task without not_after is given up this long after not_before
@@ -160,11 +161,14 @@ TOOL_TASK_EDIT = {
                    "action add_step: adds a step to an OPEN task, e.g. 'Ruf nochmal an, wir sind doch zu sechst': "
                    "call it first without confirmed, the phone system checks it and tells you what to read back; "
                    "only after a yes call it again with the same values and confirmed=true. A finished task gets "
-                   "no step: plan a new call with plan_call and previous_task.",
+                   "no step: plan a new call with plan_call and previous_task. action cancel: stops an OPEN task "
+                   "for good (planned, waiting for a call back, or with its call running right now: that call is "
+                   "hung up), e.g. 'Stopp den Auftrag beim Restaurant': call it first without confirmed, ask "
+                   "the question it gives you, and only after a yes call it again with confirmed=true.",
     "input_schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["status", "add_step"]},
+            "action": {"type": "string", "enum": ["status", "add_step", "cancel"]},
             "task": {"type": "string", "description": "the task's id, or the name of whom it calls; leave it out "
                                                      "for status of all"},
             "text": {"type": "string", "description": "add_step: what is new, in the requester's words; the next "
@@ -178,7 +182,8 @@ TOOL_TASK_EDIT = {
                                                            "changes (replaces the one of the plan)"},
             "may_share": {"type": "array", "items": {"type": "string"},
                           "description": "add_step: personal details you may also give the callee from now on"},
-            "confirmed": {"type": "boolean", "description": "only true after the caller said yes to the step"},
+            "confirmed": {"type": "boolean", "description": "only true after the caller said yes to the step or "
+                                                           "to cancelling"},
         },
         "required": ["action"],
     },
@@ -797,7 +802,7 @@ def clean_result(data: dict) -> dict:
     """The task_result input in a fixed shape (the model's output is not trusted to have it)."""
     data = data if isinstance(data, dict) else {}
     status = data.get("status") if data.get("status") in ("done", "partial", "failed", "not_reached", LEFT, WAIT,
-                                                           WAITING, NO_REPLY, "cancelled") else "partial"
+                                                           WAITING, NO_REPLY, CANCELLED) else "partial"
     answers = data.get("answers") if isinstance(data.get("answers"), dict) else {}
     steps = [{"step": str(s.get("step") or "")[:MAX_TEXT], "done": bool(s.get("done")),
               "result": str(s.get("result") or "")[:MAX_TEXT]}
@@ -821,6 +826,9 @@ class TaskStore:
         # called with a copy of a task whenever its status changes (planned, running, planned again, final), so
         # Home Assistant can follow without asking (event braincall_task_updated, set by main.py)
         self.on_change = None
+        # called with a copy of a task the requester cancelled, and whether a call of it was running then (main.py
+        # hangs that call up and reports the task)
+        self.on_cancel = None
         self._load()
 
     def _changed(self, t: dict):
@@ -908,15 +916,34 @@ class TaskStore:
         return next((t for t in self.tasks if t["id"] == task_id), None)
 
     def cancel(self, task_id: str) -> str:
-        """"" = cancelled, otherwise why not."""
+        """Ends an open task for good (#107): planned, waiting, or running (on_cancel hangs up its call; what the
+        call brings afterwards changes nothing, see _kept). "" = cancelled, otherwise why not."""
         with self.lock:
             t = self._find(task_id)
             if t is None:
                 return "not found"
-            if t["status"] not in (PLANNED, WAITING):
+            if t["status"] not in (PLANNED, WAITING, RUNNING):
                 return f"task is {t['status']}"
-            self._finish(t, {"status": "cancelled", "summary": "Cancelled."}, "cancelled")
-            return ""
+            running = t["status"] == RUNNING
+            if running and t["attempts"] and not t["attempts"][-1]["outcome"]:
+                t["attempts"][-1]["outcome"] = CANCELLED
+            before = t.get("result") or {}
+            self._finish(t, {"status": CANCELLED, "answers": before.get("answers") or {},
+                             "steps": before.get("steps") or [],
+                             "summary": "Cancelled by the requester" + (" while a call was running (hung up)."
+                                                                        if running else ".")}, CANCELLED)
+            done = dict(t)
+        if self.on_cancel is not None:
+            try:
+                self.on_cancel(done, running)
+            except Exception:  # noqa: BLE001  the task is cancelled all the same
+                log.exception("Stopping the call of cancelled task %s failed", task_id)
+        return ""
+
+    @staticmethod
+    def _kept(t: dict | None) -> bool:
+        """A task cancelled while its call ran: what the call or its evaluation brings after that is not applied."""
+        return t is not None and t["status"] == CANCELLED
 
     def calls_today(self, now: datetime) -> int:
         day = now.astimezone(_tz(self.cfg)).date().isoformat()
@@ -1039,6 +1066,8 @@ class TaskStore:
         """After an attempt without a conversation: planned again for a retry, or final. Returns the task."""
         with self.lock:
             t = self._find(task_id)
+            if self._kept(t):
+                return dict(t)
             t["attempts"][-1]["outcome"] = outcome
             again = now + timedelta(minutes=max(1, int(self.cfg.task_retry_minutes or 15)))
             if t["attempts"][-1]["kind"] == "callback":  # a call back came to nothing: the task goes on as it was
@@ -1082,6 +1111,8 @@ class TaskStore:
         call back). The result so far is kept for the report."""
         with self.lock:
             t = self._find(task_id)
+            if self._kept(t):
+                return dict(t)
             if t["attempts"] and not t["attempts"][-1]["outcome"]:
                 t["attempts"][-1]["outcome"] = outcome
             t["status"] = WAITING
@@ -1097,6 +1128,8 @@ class TaskStore:
         time, within the task's window). The retries start again; the result so far is kept."""
         with self.lock:
             t = self._find(task_id)
+            if self._kept(t):
+                return dict(t)
             if t["attempts"] and not t["attempts"][-1]["outcome"]:
                 t["attempts"][-1]["outcome"] = "talked"
             t["status"] = PLANNED
@@ -1172,6 +1205,8 @@ class TaskStore:
     def finish(self, task_id: str, result: dict, outcome: str = "talked") -> dict:
         with self.lock:
             t = self._find(task_id)
+            if self._kept(t):
+                return dict(t)
             if t["attempts"] and not t["attempts"][-1]["outcome"]:
                 t["attempts"][-1]["outcome"] = outcome
             self._finish(t, result, result["status"])

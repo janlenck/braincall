@@ -269,6 +269,8 @@ A task can take several calls and keeps a history of them:
   of its time window; nothing until then ends it as `no_reply`.
 - Ask "Hat das Restaurant zurückgerufen?" or add a step to an open task: "Ruf nochmal an, wir sind doch zu sechst".
   The step is read back and stored after a yes. A finished task is planned anew; the new call knows the old one.
+- Cancel an open task: "Stopp den Auftrag beim Restaurant". Asked back, cancelled after a yes; also while its call is
+  running (ringing is given up, a conversation hung up, nothing is followed up).
 - *Most steps per task* (`task_max_steps`, default 6) limits the calls that reached someone plus the steps you add.
 
 - During the call the callee only gets what the plan grants (free/busy times of certain days, one appointment with a
@@ -277,7 +279,7 @@ A task can take several calls and keeps a history of them:
   dialed and when. The assistant says that it is an AI calling on your behalf; a callee who does not want to be
   called again is remembered.
 - From Home Assistant: `POST http://127.0.0.1:8099/api/tasks` with `{"number": "…", "task": "…"}` plans a call,
-  `GET /api/tasks` lists the tasks with their status, steps and result, `DELETE /api/tasks/<id>` cancels one (all with the
+  `GET /api/tasks` lists the tasks with their status, steps and result, `DELETE /api/tasks/<id>` cancels an open one, also a running one (all with the
   API token, see above; the paths without `/api` still work). Tasks are kept in `tasks.json` in the add-on's
   config folder and survive a restart.
 - Whom to call: a number, or a contact by name ("Ruf Mark an", `{"name": "Mark", "task": "…"}`), whose
@@ -285,8 +287,8 @@ A task can take several calls and keeps a history of them:
   contact with the yes to the plan. The requester is a person too: on the phone by their number, in Assist by their Home
   Assistant user. Without a number in their entry there is no call back, the result comes as notification and event.
 - In Brain Assist an administrator plans calls by voice or in the chat, with the same read-back and yes. Brain Assist
-  0.3.0 or newer also has the action `brainassist.call` and a to-do list of the tasks (deleting an item cancels a
-  planned or waiting task). Every change of a task fires the event `braincall_task_updated`.
+  0.3.0 or newer also has the action `brainassist.call` and a to-do list of the tasks (deleting an item cancels the
+  task, also while its call is running). Every change of a task fires the event `braincall_task_updated`.
 
 ## Automatic shopping list
 
