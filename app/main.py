@@ -771,7 +771,7 @@ def settle_task(task: dict, session):
         now = datetime.now(timezone.utc)
         if task_store.get(task["id"])["status"] == tasks.CANCELLED:
             # cancelled while the call ran (#107): no follow-up; what was said stays in the history; reported already
-            if session is not None and session.caller_turns and not session.unanswered:
+            if session is not None and session.caller_turns:
                 task_store.record_step(task["id"], session.transcript, "talked",
                                        "Hung up: the requester cancelled the task during the call.")
             return
@@ -807,7 +807,8 @@ def settle_task(task: dict, session):
                 done = task_store.not_reached(task["id"], "mailbox", now)
             elif status in (tasks.LEFT, tasks.WAIT):
                 done = task_store.wait(task["id"], result, "message left" if status == tasks.LEFT else "talked")
-                report_waiting(done)
+                if done["status"] == tasks.WAITING:  # not when cancelled meanwhile: that reports itself
+                    report_waiting(done)
             elif status == tasks.NEXT:
                 nxt = result["next_call"]
                 done = task_store.plan_next(task["id"], nxt["number"], nxt["not_before"], nxt["until"],

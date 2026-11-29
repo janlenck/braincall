@@ -1355,7 +1355,8 @@ def test_a_running_task_is_cancelled_from_the_to_do_list_and_its_call_hung_up(se
                                          "Cancelled by the requester while a call was running (hung up).")]
     # the call ends: no follow-up, what was said stays in the history, no second report
     planned.result = {"status": "done", "summary": "Tisch reserviert."}
-    main.settle_task(running, talked("Seeblick: Guten Tag."))
+    # only a greeting, nothing answered (unanswered): what was said is kept all the same
+    main.settle_task(running, talked("Seeblick: Guten Tag.", unanswered=True))
     done = planned.store.get(task["id"])
     assert done["status"] == "cancelled" and planned.followed == []
     assert done["steps"][-1]["result"] == "Hung up: the requester cancelled the task during the call."
@@ -1363,14 +1364,15 @@ def test_a_running_task_is_cancelled_from_the_to_do_list_and_its_call_hung_up(se
     assert len(planned.events["notify"]) == 1 and planned.dialed == []  # no call back either
 
 
-def test_a_cancel_during_the_follow_up_is_kept(main, planned, monkeypatch):
-    """Cancelled while the evaluation ran: its result is not applied and not reported again."""
+@pytest.mark.parametrize("status", ["done", "wait"])
+def test_a_cancel_during_the_follow_up_is_kept(main, planned, monkeypatch, status):
+    """Cancelled while the evaluation ran: its result is not applied and not reported again (also not as waiting)."""
     task = planned.add()
     running = planned.store.claim(main.datetime.now().astimezone())
 
     def follow_up(t, transcript, actions=None, mailbox=False):
         planned.store.cancel(t["id"])
-        return {"status": "done", "summary": "Tisch reserviert."}
+        return {"status": status, "summary": "Tisch reserviert."}
     monkeypatch.setattr(main.brain, "follow_up", follow_up)
     main.settle_task(running, talked())
     assert planned.store.get(task["id"])["status"] == "cancelled"

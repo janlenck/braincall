@@ -1659,6 +1659,11 @@ class Brain:
                 log.info("Contact %s: number %s added by task %s", contact["name"], added, task["id"])
         return {"number": config.dial_form(number), "not_before": start, "until": until, "added": added}, ""
 
+    def _cancelled(self, task: dict) -> bool:
+        """The requester cancelled the task meanwhile (#107): its follow-up does nothing more."""
+        current = self.tasks.get(task["id"]) if self.tasks is not None else None
+        return current is not None and current["status"] == tasks_mod.CANCELLED
+
     def follow_up(self, task: dict, transcript: list, actions: list | None = None, mailbox: bool = False) -> dict:
         """The evaluation after a step of a task (#92), without the callee: does the follow-up steps of the plan on
         behalf of the requester and returns the structured result (tasks.clean_result). Its status may also be
@@ -1700,8 +1705,11 @@ class Brain:
         used = {"searches": 0, "fetches": 0, "queries": [], "urls": [], "domains": []}
         allowed = {t["name"] for t in tools}
         counters, changes, reminded = {}, 0, False
+        stopped = tasks_mod.clean_result({"status": "partial", "summary": "Follow-up stopped: the task was cancelled."})
         try:
             for _ in range(MAX_FOLLOW_REQUESTS):
+                if self._cancelled(task):
+                    return stopped
                 msg = self.client.messages.create(model=self.cfg.claude_model, max_tokens=2000, system=system,
                                                   tools=tools, messages=messages)
                 cut = msg.content[-1] if msg.stop_reason == "max_tokens" and msg.content else None
@@ -1721,6 +1729,9 @@ class Brain:
                     continue
                 results = []
                 for b in uses:
+                    if b.name != "task_result" and self._cancelled(task):  # nothing more is done for it (#107)
+                        log.info("Task %s cancelled during the follow-up: %s not executed", task["id"], b.name)
+                        return stopped
                     if b.name == "task_result":
                         result = tasks_mod.clean_result(b.input)
                         if result["status"] not in tasks_mod.REPORTED or (result["status"] == tasks_mod.WAIT

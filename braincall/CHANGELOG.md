@@ -10,7 +10,8 @@ from the to-do list; Claudine only said she could add something to it (#107).
   that fit: Claudine asks which one; an ended task is named as ended
 - Running tasks can be cancelled too (also `DELETE /api/tasks/<id>` and so Brain Assist's to-do list, which got 409
   before): a call that rings is given up, a conversation hung up. What was said stays in the task's history; the
-  evaluation is skipped, and a cancel during the evaluation is kept (its result is not applied)
+  evaluation is skipped; a cancel during the evaluation stops it before its next request or tool (no Home Assistant
+  change after that) and its result is not applied
 - The report of a cancelled task (notification, `braincall_task_finished`) comes once, wherever it was cancelled;
   never a call back
 

@@ -1470,3 +1470,26 @@ def test_after_a_first_try_the_admin_asks_and_cancels(brain, conversation, today
     assert last_result(conversation).startswith("Cancelled: the task with Restaurant Seeblick is stopped")
     assert brain.tasks.get(t["id"])["status"] == "cancelled"
     assert brain.tasks.claim(NOON + timedelta(minutes=20)) is None
+
+
+
+def test_a_follow_up_does_nothing_more_once_the_task_is_cancelled(brain, ha):
+    """Review of #109: cancelled while the evaluation waits for the model, no further tool runs."""
+    task = brain.tasks.add(build(follow_up=[{"step": "Termin eintragen", "tool": "ha_create_event"}]))
+    brain.tasks.claim(NOON)
+    msgs = [message(tool("ha_create_event", title="Seeblick", start="2026-11-10T19:00", confirmed=True)),
+            message(tool("task_result", id_="t2", status="done", summary="Eingetragen."))]
+    fake = Fake(*msgs)
+    create = fake.create
+
+    def cancel_on_answer(**kw):
+        answer = create(**kw)
+        brain.tasks.cancel(task["id"])  # the requester cancels while the model answered
+        return answer
+    brain.client = SimpleNamespace(messages=SimpleNamespace(create=cancel_on_answer))
+    result = brain.follow_up(brain.tasks.get(task["id"]), ["Seeblick: Ja, 19 Uhr geht."], [])
+    assert result["summary"] == "Follow-up stopped: the task was cancelled." and ha.calls == []
+    assert len(fake.requests) == 1
+    brain.client = SimpleNamespace(messages=Fake(*msgs))
+    brain.follow_up(brain.tasks.get(task["id"]), ["Seeblick: Ja."], [])
+    assert brain.client.messages.requests == []  # cancelled before: the model is not even asked
