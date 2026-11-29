@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.21.0
+
+Bug fixed: a task could not be stopped, neither on the phone, nor in Brain Assist, nor while its call was running
+from the to-do list; Claudine only said she could add something to it (#107).
+
+- New action `cancel` of the tool `task_edit` (phone and Brain Assist, `admin`): "Stopp den Auftrag beim
+  Restaurant". Asked back first, cancelled only after a yes, checked in code like `add_step`. Several open tasks
+  that fit: Claudine asks which one; an ended task is named as ended
+- Running tasks can be cancelled too (also `DELETE /api/tasks/<id>` and so Brain Assist's to-do list, which got 409
+  before): a call that rings is given up, a conversation hung up. What was said stays in the task's history; the
+  evaluation is skipped, and a cancel during the evaluation is kept (its result is not applied)
+- The report of a cancelled task (notification, `braincall_task_finished`) comes once, wherever it was cancelled;
+  never a call back
+
 ## 1.20.0
 
 Bug fixed: a caller asked for a call back, but when the owner called in and asked "Gibt es was Offenes?" or "Hat

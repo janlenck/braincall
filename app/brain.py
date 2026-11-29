@@ -482,7 +482,9 @@ TASKS_PROMPT = """- You can make a call on your own later with plan_call ("Ruf i
 - A task can take several calls and stays open until it is settled (waiting for a call back, or a next call).
   task_edit status tells what became of the tasks ("Hat das Restaurant zurückgerufen?"); task_edit add_step adds
   something to an open task ("Ruf nochmal an, wir sind doch zu sechst"), read back and stored after a yes like a
-  plan. For a task that has ended, plan a new call with plan_call and previous_task, so the call knows the old one.
+  plan. task_edit cancel stops an open task for good ("Stopp den Auftrag", "Ruf das Restaurant doch nicht an"),
+  also while its call is running (it is hung up), after a yes. Never say a task cannot be stopped.
+  For a task that has ended, plan a new call with plan_call and previous_task, so the call knows the old one.
   While this call lasts the line is busy: after planning a call that should start now, say goodbye and hang up.
 """
 # The same in Brain Assist: there is no line of this conversation, so the planned call may start at once; the person
@@ -946,9 +948,9 @@ class Brain:
             else "")
 
     def _task_edit(self, block, tools: list, messages: list, counters: dict, call: dict | None) -> str:
-        """task_edit (#92): status of the tasks, or a step added to an open one. A step is read back first and
-        stored only once the caller said something after that (like plan_call); the step stored is the one read
-        back. Changed grants are named explicitly in the read-back."""
+        """task_edit (#92): status of the tasks, a step added to an open one, or an open one cancelled (#107). A
+        step or a cancel is read back first and done only once the caller said something after that (like
+        plan_call); the step stored is the one read back. Changed grants are named explicitly in the read-back."""
         log.debug("Tool %s %s", block.name, block.input)
         if block.name not in {t["name"] for t in tools} or self.tasks is None:
             return "Not allowed in this call."
@@ -962,8 +964,10 @@ class Brain:
             if not recent:
                 return "No such task." if data.get("task") else "No open tasks and none finished in the last days."
             return "\n".join(tasks_mod.status_text(t) for t in recent[:5])
+        if data.get("action") == "cancel":
+            return self._task_cancel(data, found, messages, counters)
         if data.get("action") != "add_step":
-            return "Unknown action: status or add_step."
+            return "Unknown action: status, add_step or cancel."
         open_ = [t for t in found if t["status"] not in tasks_mod.FINAL]
         if not data.get("task"):
             return "Not added: name the task (whom it calls, or its id)."
@@ -1041,6 +1045,40 @@ class Brain:
         parts.append("Ask whether that is right. Only after a yes call task_edit again with the same values and "
                      "confirmed=true.")
         return " ".join(parts)
+
+    def _task_cancel(self, data: dict, found: list, messages: list, counters: dict) -> str:
+        """task_edit cancel (#107): the open task named is asked about first and cancelled only after a yes; a
+        call of it that is running right now is hung up (main.task_cancelled)."""
+        if not data.get("task"):
+            return "Not cancelled: name the task (whom it calls, or its id)."
+        open_ = [t for t in found if t["status"] not in tasks_mod.FINAL]
+        if not open_:
+            if found:
+                t = found[0]
+                return (f"Nothing to cancel: the task with {t['name'] or t['number']} has already ended "
+                        f"({t['status']}). Tell the person.")
+            return "Not cancelled: no such task (task_edit status shows them)."
+        if len(open_) > 1:
+            return "Not cancelled: several open tasks fit: " + " ".join(tasks_mod.status_text(t) for t in open_) + \
+                " Ask which one and name it by its id."
+        t = open_[0]
+        who = t["name"] or t["number"]
+        pending = counters.setdefault("task_confirm", {})
+        key = json.dumps(["cancel", t["id"]])
+        if data.get("confirmed") and key in pending and web_mod.caller_spoke_since(messages, pending[key][0]):
+            pending.pop(key)
+            running = (self.tasks.get(t["id"]) or {}).get("status") == tasks_mod.RUNNING
+            why = self.tasks.cancel(t["id"])
+            if why:
+                return f"Not cancelled: {why}."
+            return (f"Cancelled: the task with {who} is stopped, nobody is called for it any more. "
+                    + ("Its call that was running is hung up. " if running else "") + "Tell the person briefly.")
+        pending[key] = (len(messages), t["id"])
+        state = ("a call of it is running right now and would be hung up" if t["status"] == tasks_mod.RUNNING
+                 else tasks_mod.status_text(t))
+        return (f"NOT cancelled yet. Ask briefly whether you should really cancel the task with {who} ({t['goal']}; "
+                f"{state}). Only after a yes call task_edit again with action cancel, task {t['id']} and "
+                "confirmed=true.")
 
     def contact_for_task(self, task: dict, known: bool) -> tuple[dict | None, str]:
         """The contact a planned call to a number nobody has yet creates (#93): (contact data, "") or (None, "") if
