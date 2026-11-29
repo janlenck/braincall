@@ -1452,3 +1452,21 @@ def test_the_prompt_and_the_tool_know_cancel(brain):
     import brain as brain_mod
     for prompt in (brain_mod.TASKS_PROMPT, brain_mod.TASKS_PROMPT_ASSIST):
         assert "task_edit cancel stops an open task" in prompt and "Never say a task cannot be stopped" in prompt
+
+
+def test_after_a_first_try_the_admin_asks_and_cancels(brain, conversation, today):
+    """The usual case (#107): one attempt reached nobody, the next one is planned; "Was ist da los?" -> "bitte
+    abbrechen": the task ends and is not called again."""
+    t = brain.tasks.add(build(retries=2))
+    brain.tasks.claim(NOON)
+    brain.tasks.not_reached(t["id"], "no answer", NOON)
+    turn(brain, conversation, message(task_edit(action="status", task="Seeblick")), message("…"))
+    status = last_result(conversation)
+    assert "planned" in status and "next call from 2026-11-10 12:15" in status and "nobody reached yet" in status
+    conversation.append({"role": "user", "content": "Bitte abbrechen."})
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick")), message("Wirklich?"))
+    conversation.append({"role": "user", "content": "Ja."})
+    turn(brain, conversation, message(task_edit(action="cancel", task="Seeblick", confirmed=True)), message("Ok."))
+    assert last_result(conversation).startswith("Cancelled: the task with Restaurant Seeblick is stopped")
+    assert brain.tasks.get(t["id"])["status"] == "cancelled"
+    assert brain.tasks.claim(NOON + timedelta(minutes=20)) is None
