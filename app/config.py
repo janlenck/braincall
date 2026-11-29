@@ -39,7 +39,7 @@ DEFAULTS = {
     "openai_api_key": "",
     "stt_model": "gpt-4o-transcribe",
     "tts_model": "gpt-4o-mini-tts",
-    "tts_voice": "onyx",
+    "tts_voice": "nova",
     "tts_instructions": "Speak natural, brisk German like on the phone.",
     # voice activity detection (VAD)
     "vad_min_energy": 500,
@@ -255,6 +255,18 @@ def _shopping(cfg, data: dict):
     cfg["shopping_auto"] = cfg.shopping_auto is True
 
 
+MODEL_FIELDS = ("claude_model", "stt_model", "tts_model", "tts_voice")
+
+
+def _models(cfg):
+    """The AI models as the providers know them: spaces around stripped, empty (or not text) = the default.
+    Whether they exist is checked at start (models.py, #108)."""
+    for key in MODEL_FIELDS:
+        value = cfg.get(key)
+        value = value.strip() if isinstance(value, str) else ""
+        cfg[key] = value or DEFAULTS[key]
+
+
 def save_option(cfg, key: str, value):
     """Stores one setting for good, as an app on Home Assistant OS: the Supervisor gets the full current options
     (/data/options.json) with only this one changed, and the app's settings show the new value (#74). Needs
@@ -435,6 +447,7 @@ def load() -> Config:
     cfg["callers_raw"] = json.loads(json.dumps(cfg.callers)) if isinstance(cfg.callers, list) else []
     cfg["callers"] = _callers(cfg.callers)
     _shopping(cfg, data)
+    _models(cfg)
     if cfg.web_allowed_domains and cfg.web_blocked_domains:
         WARNINGS.append("web_allowed_domains and web_blocked_domains are both set: only web_allowed_domains is used")
     # Home Assistant add-on: the Supervisor passes Home Assistant's timezone as TZ

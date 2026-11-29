@@ -43,6 +43,7 @@ import discovery  # noqa: E402
 import fritz_sip  # noqa: E402
 import logfilter  # noqa: E402
 import memory  # noqa: E402
+import models  # noqa: E402
 import phrases  # noqa: E402
 import rhythm  # noqa: E402
 import shopping  # noqa: E402
@@ -1566,6 +1567,24 @@ def check_ha_admin():
                     "use a long-lived token of an administrator, e.g. of a separate user for BrainCall.")
 
 
+def notify_models(problems: list[str], tries: int = 60, pause: float = 10):
+    """The wrong model settings (#108) to notify_services, once Home Assistant runs: at the app's start it may still
+    be starting (tries x pause, then it is tried all the same)."""
+    if not ha.enabled or not cfg.notify_services:
+        return
+    for _ in range(tries):
+        try:
+            if ha.core_running():
+                break
+        except Exception:  # noqa: BLE001  not up yet
+            pass
+        if stopping.wait(pause):
+            return
+    title, text = models.notify_text(cfg, problems)
+    for service in cfg.notify_services:
+        ha.notify(str(service), title, text)
+
+
 def incomplete() -> list:
     """Settings that are missing to start. Claude is always needed. Without the SIP account (both sip_user and
     sip_password empty) there is no phone and only the HTTP API runs (Brain Assist); the phone also needs OpenAI
@@ -1670,6 +1689,12 @@ def main():
         # the watchdog sees the app starting while the FRITZ!Box takes its time
         if cfg.supervisor_token:
             start_ingress()
+        # before anything speaks: a wrong model is replaced by the default for the whole run (#108). After the
+        # ingress: a provider that does not answer must not keep the watchdog's /health waiting
+        wrong_models = models.check(cfg, brain.client, speech.http if cfg.openai_api_key else None)
+        if wrong_models:
+            threading.Thread(target=notify_models, args=(wrong_models,), name="model notification",
+                             daemon=True).start()
         if PHONE:
             try:
                 connect()

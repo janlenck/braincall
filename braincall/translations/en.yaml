@@ -89,6 +89,7 @@ configuration:
     description: For Claude.
   claude_model:
     name: Claude model
+    description: e.g. claude-haiku-5-5 or claude-sonnet-5-5. Checked at start; an unknown model is replaced by claude-haiku-5-5 (log and notification).
   assistant_name:
     name: Assistant name
     description: Name the assistant introduces itself with.
@@ -106,11 +107,13 @@ configuration:
     description: For speech recognition and voice on the phone; not needed for Brain Assist alone.
   stt_model:
     name: Speech recognition model
+    description: Checked at start; an unknown model is replaced by gpt-4o-transcribe.
   tts_model:
     name: Speech output model
+    description: Checked at start; an unknown model is replaced by gpt-4o-mini-tts.
   tts_voice:
     name: Voice
-    description: e.g. alloy, ash, coral, echo, nova, onyx, sage, shimmer.
+    description: e.g. alloy, ash, coral, echo, nova, onyx, sage, shimmer. Checked at start against the voices of the speech output model; an unknown one is replaced by nova.
   tts_instructions:
     name: Speaking style
     description: Instruction for the voice.

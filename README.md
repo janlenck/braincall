@@ -402,6 +402,22 @@ configured keys, tokens and passwords never appear, also not with `"trace"`.
 
 `debug` is the level for "why did Claudine do that", `trace` the one for connection problems.
 
+**Models (#108).** At start one line says which models run:
+`Models: Claude Haiku 5.5 (claude-haiku-5-5) | STT gpt-4o-transcribe | TTS gpt-4o-mini-tts, voice nova`.
+`claude_model`, `stt_model`, `tts_model` and `tts_voice` are checked once before anything speaks:
+
+- spaces around are stripped, empty = the default
+- the form: `claude-…` for Claude, a plain id (no spaces, no URL) for OpenAI, a plain name for the voice
+- whether it exists: Anthropic `models.retrieve` (also gives the display name in the line above), OpenAI
+  `GET /v1/models/<id>` (only with `openai_api_key`); the voice against the voices of the TTS model (`tts-1`,
+  `tts-1-hd`, `gpt-4o-mini-tts` and its snapshots; a voice of another TTS model is only checked for its form)
+
+A wrong value does not stop BrainCall: an ERROR names the field, the value and what is allowed, `notify_services` get
+a message (once Home Assistant runs), and the default from `app/config.py` is used for the whole run. As an add-on the
+default is also written into the settings (`/addons/self/options`), so the wrong value does not come back; with a
+`config.json` of its own nothing is rewritten. A default that is not available either is kept (ERROR, no chain).
+If Anthropic or OpenAI cannot be asked (network, key, 5xx), a WARNING says so and the value is used as configured.
+
 ## Web search
 
 With `web_access: true` Claudine can look things up on the web like Claude in the Claude chat: "Wann hat der
