@@ -97,8 +97,10 @@ def _keep(cfg, key, value) -> str:
     try:
         config.save_option(cfg, key, value)
     except Exception as e:  # noqa: BLE001  it is used all the same, for this run
+        # the reason only in the log: the Supervisor's answer may echo options (keys, passwords), and the log filter
+        # replaces them there, not in the notification
         log.warning("%s: %s could not be saved in the settings (%s)", key, value, e)
-        return f"for this run, it could not be saved in the settings ({e})"
+        return "for this run, it could not be saved in the settings (see the log)"
     return "saved in the settings"
 
 

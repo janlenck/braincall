@@ -152,13 +152,17 @@ def test_without_supervisor_nothing_is_saved(caplog, monkeypatch):
 
 def test_saving_fails_fallback_still_used(caplog, monkeypatch):
     def refuse(cfg, key, value):
-        raise RuntimeError("the Supervisor answered 400")
+        raise RuntimeError('the Supervisor answered 400 {"options": {"sip_password": "geheim"}}')
 
     monkeypatch.setattr(config, "save_option", refuse)
     cfg = app_cfg(claude_model="claude-sonet-5")
     problems = models.check(cfg, FakeClaude(), FakeOpenAI())
     assert cfg.claude_model == "claude-haiku-5-5"
-    assert "could not be saved in the settings (the Supervisor answered 400)" in problems[0]
+    assert problems == ["claude_model 'claude-sonet-5' not found, using claude-haiku-5-5 "
+                        "(for this run, it could not be saved in the settings (see the log))"]
+    # the Supervisor's answer may echo options: only in the log (filtered there), never in the notification
+    assert "geheim" not in models.notify_text(cfg, problems)[1]
+    assert any("the Supervisor answered 400" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
 
 
 @pytest.mark.parametrize("error", [
