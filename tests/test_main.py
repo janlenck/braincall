@@ -1381,6 +1381,24 @@ def test_a_cancel_during_the_follow_up_is_kept(main, planned, monkeypatch, statu
     assert [n[1] for n in planned.events["notify"]] == ["Auftrag Anruf bei Seeblick: abgebrochen"]
 
 
+def test_a_cancel_right_after_the_task_began_to_wait_sends_no_waiting_notice(main, planned, monkeypatch):
+    """Review of #109: TaskStore.wait returned "waiting", the cancel comes before the notice is sent."""
+    task = planned.add()
+    running = planned.store.claim(main.datetime.now().astimezone())
+    wait = planned.store.wait
+
+    def wait_then_cancel(*a, **kw):
+        done = wait(*a, **kw)
+        planned.store.cancel(task["id"])
+        return done
+    monkeypatch.setattr(planned.store, "wait", wait_then_cancel)
+    planned.result = {"status": "wait", "summary": "Ruft zurück."}
+    main.settle_task(running, talked())
+    assert wait_for(lambda: planned.events["notify"])
+    time.sleep(0.1)
+    assert [n[1] for n in planned.events["notify"]] == ["Auftrag Anruf bei Seeblick: abgebrochen"]
+
+
 def test_a_task_cancelled_while_it_rings_is_given_up(main, events, monkeypatch, planned):
     from pyVoIP.VoIP import CallState
     cancels = []

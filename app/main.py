@@ -176,6 +176,8 @@ answer_lock = threading.Lock()  # a 200 OK is handled either before a call is gi
 # the call of a task on the line right now (#107): cancelling the task stops ringing or hangs up the conversation
 task_call: dict = {"id": "", "session": None, "stop": threading.Event()}
 task_call_lock = threading.Lock()
+# a waiting notice and the report of a cancel never cross: the notice is sent only while the task really waits
+report_lock = threading.Lock()
 OWNER = (cfg.owner_name or "").strip()
 OWNER_FIRST = OWNER.split()[0] if OWNER else ""
 MAX_BODY = 64 * 1024
@@ -807,8 +809,9 @@ def settle_task(task: dict, session):
                 done = task_store.not_reached(task["id"], "mailbox", now)
             elif status in (tasks.LEFT, tasks.WAIT):
                 done = task_store.wait(task["id"], result, "message left" if status == tasks.LEFT else "talked")
-                if done["status"] == tasks.WAITING:  # not when cancelled meanwhile: that reports itself
-                    report_waiting(done)
+                with report_lock:  # not when cancelled meanwhile, also not just now: that reports itself
+                    if (task_store.get(task["id"]) or {}).get("status") == tasks.WAITING:
+                        report_waiting(done)
             elif status == tasks.NEXT:
                 nxt = result["next_call"]
                 done = task_store.plan_next(task["id"], nxt["number"], nxt["not_before"], nxt["until"],
@@ -827,7 +830,11 @@ def task_cancelled(task: dict, running: bool):
     (notification and event, no call back) in the background."""
     if running:
         stop_task_call(task["id"])
-    threading.Thread(target=report_task, args=(task,), name="task report", daemon=True).start()
+
+    def report():
+        with report_lock:  # after a waiting notice that is being sent, never before it
+            report_task(task)
+    threading.Thread(target=report, name="task report", daemon=True).start()
 
 
 if task_store is not None:
