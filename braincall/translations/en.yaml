@@ -113,7 +113,7 @@ configuration:
     description: Checked at start; an unknown model is replaced by gpt-4o-mini-tts.
   tts_voice:
     name: Voice
-    description: e.g. alloy, ash, coral, echo, nova, onyx, sage, shimmer. Checked at start against the voices of the speech output model; an unknown one is replaced by onyx.
+    description: e.g. alloy, ash, coral, echo, nova, onyx, sage, shimmer. Checked at start against the voices of the speech output model; an unknown one is replaced by nova.
   tts_instructions:
     name: Speaking style
     description: Instruction for the voice.

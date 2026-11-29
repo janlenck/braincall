@@ -89,7 +89,7 @@ def test_log_line_with_display_name(caplog, saved):
     cfg = app_cfg()
     assert models.check(cfg, FakeClaude(), FakeOpenAI()) == []
     assert models_line(caplog) == ["Models: Claude Haiku 5.5 (claude-haiku-5-5) | STT gpt-4o-transcribe | "
-                                   "TTS gpt-4o-mini-tts, voice onyx"]
+                                   "TTS gpt-4o-mini-tts, voice nova"]
     assert saved == {}
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
@@ -223,9 +223,9 @@ def test_without_openai_key_only_the_form_is_checked(caplog, saved):
 def test_unknown_voice_falls_back_to_the_default_voice(caplog, saved, tts_model, voice, reason):
     cfg = app_cfg(tts_model=tts_model, tts_voice=voice)
     problems = models.check(cfg, FakeClaude(), FakeOpenAI())
-    assert cfg.tts_voice == "onyx"
-    assert saved == {"tts_voice": "onyx"}
-    assert problems == [f"tts_voice {voice!r} {reason}, using onyx (saved in the settings)"]
+    assert cfg.tts_voice == "nova"
+    assert saved == {"tts_voice": "nova"}
+    assert problems == [f"tts_voice {voice!r} {reason}, using nova (saved in the settings)"]
     error = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][0]
     assert "Allowed: alloy, ash" in error
 

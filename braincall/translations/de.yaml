@@ -115,7 +115,7 @@ configuration:
     description: Wird beim Start geprüft; ein unbekanntes Modell wird durch gpt-4o-mini-tts ersetzt.
   tts_voice:
     name: Stimme
-    description: z. B. alloy, ash, coral, echo, nova, onyx, sage, shimmer. Wird beim Start gegen die Stimmen des Sprachausgabe-Modells geprüft; eine unbekannte wird durch onyx ersetzt.
+    description: z. B. alloy, ash, coral, echo, nova, onyx, sage, shimmer. Wird beim Start gegen die Stimmen des Sprachausgabe-Modells geprüft; eine unbekannte wird durch nova ersetzt.
   tts_instructions:
     name: Sprechweise
     description: Anweisung für die Stimme.

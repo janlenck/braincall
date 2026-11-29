@@ -39,7 +39,7 @@ DEFAULTS = {
     "openai_api_key": "",
     "stt_model": "gpt-4o-transcribe",
     "tts_model": "gpt-4o-mini-tts",
-    "tts_voice": "onyx",
+    "tts_voice": "nova",
     "tts_instructions": "Speak natural, brisk German like on the phone.",
     # voice activity detection (VAD)
     "vad_min_energy": 500,

@@ -403,7 +403,7 @@ configured keys, tokens and passwords never appear, also not with `"trace"`.
 `debug` is the level for "why did Claudine do that", `trace` the one for connection problems.
 
 **Models (#108).** At start one line says which models run:
-`Models: Claude Haiku 5.5 (claude-haiku-5-5) | STT gpt-4o-transcribe | TTS gpt-4o-mini-tts, voice onyx`.
+`Models: Claude Haiku 5.5 (claude-haiku-5-5) | STT gpt-4o-transcribe | TTS gpt-4o-mini-tts, voice nova`.
 `claude_model`, `stt_model`, `tts_model` and `tts_voice` are checked once before anything speaks:
 
 - spaces around are stripped, empty = the default

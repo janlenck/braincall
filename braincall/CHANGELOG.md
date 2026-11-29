@@ -1,11 +1,11 @@
 # Changelog
 
-## 1.22.0
+## 1.21.1
 
 New: the AI models are named in the log and checked at start, a wrong one falls back to the default (#108).
 
 - One line at start says which models run: `Models: Claude Haiku 5.5 (claude-haiku-5-5) | STT gpt-4o-transcribe |
-  TTS gpt-4o-mini-tts, voice onyx`, with the display name from Anthropic, so Sonnet or Haiku shows at a glance
+  TTS gpt-4o-mini-tts, voice nova`, with the display name from Anthropic, so Sonnet or Haiku shows at a glance
 - `claude_model`, `stt_model`, `tts_model`, `tts_voice`: spaces stripped, empty = the default; then the form
   (`claude-…`, no spaces, no URL), whether Anthropic or OpenAI knows the model, and the voice against the voices of the
   TTS model
@@ -14,6 +14,8 @@ New: the AI models are named in the log and checked at start, a wrong one falls 
   message. As an add-on the default is written into the settings, so the wrong value does not come back; with a
   `config.json` of its own nothing is rewritten. A default that is not available either is kept
 - Anthropic or OpenAI not reachable (network, key, 5xx): a WARNING, the value is used as configured
+- The default voice is `nova` everywhere, as in the add-on's settings and `config.example.json` (it was `onyx` in
+  `app/config.py`): a `config.json` without `tts_voice` now speaks with `nova`
 
 ## 1.21.0
 
