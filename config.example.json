@@ -113,6 +113,14 @@
   "silence_timeout": 12,              // seconds without speech before asking; twice in a row = hang up
   "max_call_minutes": 10,             // a call ends after this long, with a goodbye; a minute before, Claude is
                                       // told to wrap up. 0 = no limit
+  // limits per person (phone and Brain Assist together, logs\usage.json): the name for admins, _others for every
+  // other contact and the "*" rules. Over a limit a fixed sentence, no request to Claude. 0 = no limit
+  "max_messages_per_conversation": 50, // Brain Assist only
+  "max_messages_per_conversation_others": 20,
+  "max_messages_per_day": 300,
+  "max_messages_per_day_others": 50,
+  "max_tokens_per_day": 5000000,      // input and output, all tool rounds
+  "max_tokens_per_day_others": 1000000,
   "barge_in": true,                   // caller may interrupt the assistant
   "barge_in_min_ms": 1000,            // how long the caller must speak to interrupt
   "fillers": true,                    // short "Hmm…", "Moment, ich schau kurz nach" … while the answer is prepared
@@ -168,8 +176,10 @@
   "web_access": false,                // on: callers with access admin/read (or "web": true) may look things up
   "web_max_searches": 3,              // searches per answer; 0 = no limit
   "web_max_fetches": 2,               // pages read per answer; 0 = no limit
-  "web_max_searches_per_day": 50,     // all calls together (logs\web-usage.json); 0 = no limit
+  "web_max_searches_per_day": 50,     // per admin and day (logs\usage.json); 0 = no limit
+  "web_max_searches_per_day_others": 10, // per person for everyone else
   "web_max_fetches_per_day": 50,
+  "web_max_fetches_per_day_others": 10,
   "web_max_content_tokens": 8000,     // longer pages are cut off; 0 = no limit
   "web_allowed_domains": [],          // only these sites, e.g. ["bahn.de"]; or:
   "web_blocked_domains": [],          // never these sites (ignored if web_allowed_domains is set)

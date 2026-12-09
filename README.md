@@ -429,8 +429,9 @@ pages, billed to the Anthropic account.
 - **Who:** callers with access `admin` or `read`; `"web": true` / `false` per caller changes that. Guests and unknown
   callers (`"*"`) never get it. Off by default (`web_access: false`).
 - **Limits:** `web_max_searches` (default 3) and `web_max_fetches` (default 2) per answer, enforced by the API;
-  `web_max_searches_per_day` / `web_max_fetches_per_day` (default 50 each) for all calls together, counted in
-  `logs/web-usage.json`. When the day is used up the tool is left out; in a call that already used it, it stays
+  per person and day `web_max_searches_per_day` / `web_max_fetches_per_day` (admins, default 50 each) and
+  `web_max_searches_per_day_others` / `web_max_fetches_per_day_others` (everyone else, default 10 each), see
+  [Limits per person](#limits-per-person). When the day is used up the tool is left out; in a call that already used it, it stays
   (the API needs it for the earlier results) with at most one more search per answer, and Claude is told not to use
   it. `web_max_content_tokens` (default 8000) cuts long pages. 0 = no limit for each of them.
 - **Sites:** `web_allowed_domains` (only these) or `web_blocked_domains` (never these); if both are set only the
@@ -759,7 +760,39 @@ Not part of this yet (see #50): limits per person, and skills.
 `language`: `de`, `uk`, `en` or `auto` (answers in the language the caller spoke last).
 `language` in a `callers` entry sets the language per caller. Fixed phrases exist in German, Ukrainian and English.
 
-## Limits
+In the Brain Assist chat (`channel: "text"`) the language a message is written in comes first: a German question in a
+browser whose Assist pipeline is English is answered in German. A message that does not show its language ("ok",
+"21") keeps the language of the conversation; a new conversation then goes by the entry's `language`, the pipeline
+language and the global setting, as spoken requests always do (speech recognition already follows the pipeline).
+
+## Limits per person
+
+So that one person cannot use up the budget of everyone else, every limit is counted per person: the contact (with
+all its numbers and its Home Assistant user), otherwise the Home Assistant user, the number or the device. A day counts
+phone and Brain Assist together and starts at midnight. Two levels, each an option (0 = no limit):
+
+| Limit | Admin | Everyone else and `*` |
+|---|---|---|
+| Messages per conversation (Brain Assist only) | `max_messages_per_conversation` 50 | `max_messages_per_conversation_others` 20 |
+| Messages per day | `max_messages_per_day` 300 | `max_messages_per_day_others` 50 |
+| Tokens per day (input and output, all tool rounds) | `max_tokens_per_day` 5,000,000 | `max_tokens_per_day_others` 1,000,000 |
+| Web searches per day | `web_max_searches_per_day` 50 | `web_max_searches_per_day_others` 10 |
+| Web fetches per day | `web_max_fetches_per_day` 50 | `web_max_fetches_per_day_others` 10 |
+
+- *Everyone else* is every contact without `admin` and everyone who comes in through a `"*"` entry, even one with
+  `admin`.
+- Over a limit the person gets a fixed sentence without a request to Claude: "Für heute ist das Limit erreicht, ich
+  kann erst morgen wieder helfen." On the phone the call ends after it; in Brain Assist "Dieses Gespräch hat sein
+  Limit erreicht. Bitte ein neues Gespräch beginnen." when the conversation is too long. The others are not affected.
+- On the phone `max_call_minutes` limits a call, so messages per conversation only count in Brain Assist (a
+  conversation there lasts until 15 minutes without a request).
+- Outbound calls, call backs for a task and the evaluation of planned calls count as `system` with the admins'
+  limits: an admin planned them, and they are limited by the task settings.
+- Users and devices without an entry cost nothing (a fixed sentence); unknown callers are not answered.
+- Usage per person and channel: today in `logs/usage.json`, earlier days in `logs/usage-history.jsonl` (one line
+  per day). The debug log shows each answer's tokens and the day so far.
+
+## Known limits
 
 - Response time per turn is about 1.5–3 s (STT after end of speech, then Claude, then TTS); a filler is heard
   before that (see [Conversation flow and timing](#conversation-flow-and-timing)).

@@ -27,6 +27,16 @@ def berlin_time():
     time.tzset()
 
 
+_LOG_DIR = [""]
+
+
+@pytest.fixture(autouse=True)
+def log_dir(tmp_path_factory):
+    """The log folder of make_cfg: a temporary one per test (pytest removes old ones)."""
+    _LOG_DIR[0] = str(tmp_path_factory.mktemp("logs"))
+    yield _LOG_DIR[0]
+
+
 @pytest.fixture(autouse=True)
 def clean_warnings():
     config.WARNINGS.clear()
@@ -38,6 +48,8 @@ def make_cfg(**overrides) -> config.Config:
     """Configuration with the defaults plus overrides, callers already parsed like config.load() does."""
     cfg = config.Config(json.loads(json.dumps(config.DEFAULTS)))
     cfg["supervisor_token"] = ""
+    # files of the run (usage.json …) never into the working folder; config.load always sets a folder
+    cfg["log_dir"] = _LOG_DIR[0]
     cfg.update(overrides)
     cfg["callers"] = config._callers(cfg.callers)
     return cfg

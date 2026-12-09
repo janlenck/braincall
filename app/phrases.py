@@ -79,6 +79,47 @@ def lang_of(language: str, last_text: str = "") -> str:
     return ""  # a language without phrases: the model greets, no fillers
 
 
+# Words that are only German or only English (no "an", "in", "so", "was", "die", "will", "hat", "also", "man"),
+# for the language of a written message (#106). Smart home words weigh as much as function words.
+_DE_WORDS = frozenset("""
+und oder aber ist sind bin bist war nicht kein keine ich du er wir ihr mich mir dich dir uns euch ihm ihn ihnen
+der das den dem des ein eine einen einem einer eines mit auf für von zum zur bei nach über unter vor wie wo wer
+wann warum wieso welche welcher welches wieviel bitte danke ja nein noch schon auch wenn dann doch nur sehr mal
+gut alle alles gibt gib sag sage zeig zeige mach mache machen schalte schalt schalten aus ausschalten einschalten
+kann kannst können soll sollte muss musst wird werden habe hast haben heute morgen gestern jetzt hier dort
+heizung licht lampe lampen temperatur wohnzimmer küche schlafzimmer flur keller garten tür fenster rollladen
+rollläden strom wetter termin termine kalender einkaufsliste grad uhr wie's gibt's kalt hallo tschüss
+""".split())
+_EN_WORDS = frozenset("""
+the and is are not no yes what where who when why which how please thanks thank you your i me my we our they
+them he she it its it's this that these those with for from to of at be been being do does did can could would
+should have has had turn switch off on lights light heating temperature living room kitchen bedroom hallway
+today tomorrow yesterday now here there weather calendar shopping list set open close tell show much many some any
+about what's there's i'm don't can't won't get make degrees o'clock cold hot hello hi bye
+""".split())
+_WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+
+
+def detect(text: str) -> str:
+    """The language of a written message: "de", "en" or "uk"; "" if it is not clear ("ok", "Licht an?" is clear,
+    "ok" is not) or another language. Cyrillic is Ukrainian unless it has only Russian letters."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return ""
+    cyr = sum(unicodedata.name(c, "").startswith("CYRILLIC") for c in letters)
+    if cyr > len(letters) / 2:
+        low = text.casefold()
+        return "" if re.search("[ыэъё]", low) and not re.search("[іїєґ]", low) else "uk"
+    words = [w.casefold() for w in _WORD.findall(text)]
+    de = sum(w in _DE_WORDS or bool(re.search(r"[äöüß]|sch|(ung|keit|heit|lich|chen)$", w)) for w in words)
+    en = sum(w in _EN_WORDS or bool(re.search(r"^(th|wh)|ing$", w)) for w in words)
+    if de > en:
+        return "de"
+    if en > de:
+        return "en"
+    return ""
+
+
 def langs_of(language: str) -> set:
     """Languages whose phrases a conversation in this language may need."""
     return {"de", "uk"} if language in ("auto", "") else {lang_of(language)} - {""}

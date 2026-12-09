@@ -1,6 +1,5 @@
 """Web search and web fetch (#52): tools by access, limits per turn and day, the loop with server tool blocks,
 pause_turn, confirmation after web content, speech without URLs."""
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -52,6 +51,12 @@ def run(brain, *msgs, access="admin", messages=None, **kw):
     messages = messages if messages is not None else [{"role": "user", "content": "Wann hat der Baumarkt auf?"}]
     hang = brain.turn(messages, said.append, lambda: False, access=parse_access(access), actions=actions, **kw)
     return SimpleNamespace(hang=hang, said=said, messages=messages, actions=actions, fake=fake)
+
+
+def web_today(brain, meter=None) -> dict:
+    """Searches and fetches counted today for the person of the meter (None: outbound calls and tasks)."""
+    totals = brain.usage.totals((meter or brain.system_meter).key)
+    return {"searches": totals["searches"], "fetches": totals["fetches"]}
 
 
 def web_names(tools):
@@ -128,7 +133,7 @@ def test_server_tool_blocks_stay_in_the_history_without_tool_result(brain):
     assert all(m["role"] != "user" or isinstance(m["content"], str) for m in r.messages)  # no tool_result added
     Brain._repair(r.messages)
     assert len(r.messages) == 2
-    assert brain.web_budget.today() == {"searches": 1, "fetches": 0}
+    assert web_today(brain) == {"searches": 1, "fetches": 0}
 
 
 def test_repair_leaves_server_tool_blocks_alone():
@@ -161,7 +166,7 @@ def test_pause_turn_continues_with_the_conversation_unchanged(brain):
                                             "input": {"query": "q"}}
     assert r.said == ["Moment.", "Sonntags geschlossen."]
     assert r.hang is False
-    assert brain.web_budget.today() == {"searches": 3, "fetches": 1}
+    assert web_today(brain) == {"searches": 3, "fetches": 1}
     assert len(r.actions) == 1
     assert r.actions[0].startswith("web lookup: baumarkt mölln öffnungszeiten; baumarkt mölln sonntag; q")
     assert "hornbach.de" in r.actions[0] and "chefkoch.de" in r.actions[0]
@@ -206,14 +211,28 @@ def test_limits_per_turn_are_max_uses(brain, cfg):
 
 def test_daily_limit_lowers_max_uses_and_then_leaves_the_tool_out(brain, cfg):
     cfg.update(web_max_searches_per_day=5, web_max_fetches_per_day=0)
-    brain.web_budget.add(3, 7)
-    tools = {t["name"]: t for t in brain.tools_for(parse_access("admin"))}
+    meter = brain.usage.meter({"contact": "jan"}, parse_access("admin"), "phone")
+    meter.add(searches=3, fetches=7)
+    tools = {t["name"]: t for t in brain.tools_for(parse_access("admin"), meter=meter)}
     assert tools["web_search"]["max_uses"] == 2       # only 2 left today
     assert tools["web_fetch"]["max_uses"] == 2        # no daily limit: the limit per turn
-    brain.web_budget.add(2, 0)
-    r = run(brain, message("Heute kann ich nicht mehr suchen."))
+    meter.add(searches=2)
+    r = run(brain, message("Heute kann ich nicht mehr suchen."), meter=meter)
     assert web_names(r.fake.requests[0]["tools"]) == {"web_fetch"}
     assert "daily limit for web_search is used up" in r.fake.requests[0]["system"]
+
+
+def test_daily_web_limit_counts_per_person_and_level(brain, cfg):
+    """One person cannot use up the web lookups of everyone else (#106); everyone else gets fewer than admins."""
+    cfg.update(web_max_searches_per_day=3, web_max_searches_per_day_others=1)
+    jan = brain.usage.meter({"contact": "jan"}, parse_access("admin"), "phone")
+    maryna = brain.usage.meter({"ha_user": "maryna"}, parse_access("read"), "assist")
+    run(brain, message(*search(), "Bis 20 Uhr."), meter=maryna)
+    assert web_today(brain, maryna) == {"searches": 1, "fetches": 0} and web_today(brain) == {"searches": 0,
+                                                                                              "fetches": 0}
+    assert maryna.web_left()[0] == 0 and jan.web_left()[0] == 3
+    assert "web_search" not in web_names(brain.tools_for(parse_access("read"), meter=maryna))
+    assert "web_search" in web_names(brain.tools_for(parse_access("admin"), meter=jan))
 
 
 def test_used_up_tool_stays_when_the_conversation_has_its_blocks(brain, cfg):
@@ -225,20 +244,6 @@ def test_used_up_tool_stays_when_the_conversation_has_its_blocks(brain, cfg):
     search_t = next(t for t in r.fake.requests[0]["tools"] if t["name"] == "web_search")
     assert search_t["max_uses"] == 1
     assert "daily limit for web_search is used up" in r.fake.requests[0]["system"]
-
-
-def test_budget_survives_a_restart_and_starts_over_the_next_day(cfg, tmp_path, monkeypatch):
-    b = web.Budget(cfg)
-    b.add(2, 1)
-    assert web.Budget(cfg).today() == {"searches": 2, "fetches": 1}
-    assert json.loads((tmp_path / "web-usage.json").read_text())["searches"] == 2
-    monkeypatch.setattr(web.Budget, "_today", lambda self: "2099-01-01")
-    assert web.Budget(cfg).today() == {"searches": 0, "fetches": 0}
-
-
-def test_broken_budget_file_counts_from_zero(cfg, tmp_path):
-    (tmp_path / "web-usage.json").write_text("nonsense")
-    assert web.Budget(cfg).left() == (50, 50)
 
 
 # ---------------------------------------------------------------- confirmation after web content
@@ -398,7 +403,7 @@ def test_web_results_count_when_the_stream_breaks_off(brain):
     brain.client = SimpleNamespace(messages=Broken(message(*search(), "Bis 20 Uhr.")))
     with pytest.raises(ConnectionError):
         brain.turn([{"role": "user", "content": "x"}], lambda s: None, lambda: False, access=parse_access("admin"))
-    assert brain.web_budget.today() == {"searches": 1, "fetches": 0}
+    assert web_today(brain) == {"searches": 1, "fetches": 0}
 
 
 def test_a_turn_still_paused_after_the_last_request_drops_the_open_call(brain, monkeypatch):

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.22.0
+
+New: limits per person, so that one person cannot use up the budget of everyone else; in the Brain Assist chat the
+answer comes in the language the question is written in (#106, parts 2 and 3).
+
+- Limits per person and day, phone and Brain Assist together: messages per day (admins 300, everyone else 50),
+  tokens per day, input and output of all tool rounds (5,000,000 / 1,000,000), web searches and pages read per day
+  (50 / 10 each), and in Brain Assist messages per conversation (50 / 20). Each one an option, the name for admins and
+  `…_others` for everyone else (every other contact and the `"*"` rules, also with `admin`); 0 = no limit
+- A person is the contact with all its numbers and its Home Assistant user, otherwise the user, the number or the
+  device: a family member at the wall dashboard and on the phone has one count
+- Over a limit a fixed sentence without a request to Claude ("Für heute ist das Limit erreicht, ich kann erst morgen
+  wieder helfen."), in the language of the conversation; on the phone the call ends after it. The others are not
+  affected
+- `web_max_searches_per_day` and `web_max_fetches_per_day` now count per admin instead of for all calls together
+  (same default 50, a value set before stays); new `web_max_searches_per_day_others` and
+  `web_max_fetches_per_day_others` (10). Outbound calls, call backs for a task and the evaluation of planned calls
+  count as `system` with the admins' values. `web-usage.json` is no longer used
+- Usage per person and channel (messages, tokens, searches, pages) in `usage.json`, earlier days in
+  `usage-history.jsonl`; the debug log shows each answer's tokens and the day so far
+- Brain Assist chat: the language of the message wins over the pipeline language and the entry's language. Seen
+  2026-11-15: German questions in the browser, English answers. A message that does not show its language ("ok")
+  keeps the language of the conversation; the refusal for a user who is not set up comes in the language of the
+  message too. Spoken requests as before (entry, pipeline, global setting)
+
 ## 1.21.1
 
 New: the AI models are named in the log and checked at start, a wrong one falls back to the default (#108).

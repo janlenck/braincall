@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 
+import limits
 import phrases
 import rights
 
@@ -130,11 +131,19 @@ def identify(callers: list, req: dict) -> dict | None:
         "instructions": " ".join(e["instructions"] for e in entries if e.get("instructions")),
         "language": next((e["language"] for e in entries if e.get("language")), ""),
         "web": False if False in webs else (True if True in webs else None),
+        # came in through a "*" entry: counts as everyone else for the limits (#106), even with access admin
+        "rule": _fold((user or {}).get("ha_user")) == "*" if user is not None else _fold(device["ha_device"]) == "*",
     }
 
 
-def language(person: dict | None, req: dict, cfg) -> str:
-    """The entry's language, otherwise the language of the Assist pipeline, otherwise the global setting."""
+def language(person: dict | None, req: dict, cfg, previous: str = "") -> str:
+    """In the chat the language the message is written in (#106), otherwise the language of the conversation so far
+    (previous: "ok" or "ja" says nothing). Then, and always for voice: the entry's language, otherwise the language
+    of the Assist pipeline, otherwise the global setting."""
+    if req["channel"] == "text":
+        written = phrases.detect(req["text"])
+        if written or previous:
+            return written or previous
     if person and person["language"]:
         return person["language"]
     if req["language"] in LANGS:
@@ -200,6 +209,7 @@ class Conversation:
         self.lock = threading.Lock()  # one turn at a time
         self.used = 0.0
         self.pins = 0             # requests that hold it (Conversations.get … release): never forgotten meanwhile
+        self.meter = None         # limits.Meter of the person (#106): messages of the conversation and of the day
 
 
 class Conversations:
@@ -280,7 +290,8 @@ class Conversations:
         return len(self.items)
 
 
-def converse(brain, cfg, store: Conversations, req: dict, emit, aborted, owner: str = "", recall=None) -> None:
+def converse(brain, cfg, store: Conversations, req: dict, emit, aborted, owner: str = "", recall=None,
+             usage=None) -> None:
     """One Assist request (parse) answered as events for the stream of POST /api/converse:
       {"type": "start", "conversation_id", "access"}
       {"type": "text", "text"}                          pieces of the answer, to be joined as they are
@@ -289,7 +300,8 @@ def converse(brain, cfg, store: Conversations, req: dict, emit, aborted, owner: 
       {"type": "end", "conversation_id", "continue_conversation"}
       {"type": "error", "message"}                      instead of "end"
     aborted() is True once the client is gone. recall(person) -> the system note on what is remembered of the
-    person (memory.note), for the start of a conversation."""
+    person (memory.note), for the start of a conversation. usage: limits.Usage, the limits per person (#106);
+    None = no limits."""
     person = identify(cfg.callers, req)
     lang = language(person, req, cfg)
     who = label(person, req)
@@ -306,6 +318,11 @@ def converse(brain, cfg, store: Conversations, req: dict, emit, aborted, owner: 
         return
     conv = store.get(req["conversation_id"], person["key"])
     try:
+        if conv.messages:  # "ok" in a conversation in German stays German
+            lang = language(person, req, cfg, conv.language)
+        if usage is not None and conv.meter is None:
+            conv.meter = usage.meter(person["who"], person["access"], "assist", name=person["name"] or who,
+                                     rule=person["rule"])
         _turn(brain, cfg, conv, person, req, lang, who, emit, aborted, owner, recall)
     finally:
         store.release(conv)
@@ -356,6 +373,15 @@ def _turn(brain, cfg, conv: Conversation, person: dict, req: dict, lang: str, wh
     with conv.lock:
         emit({"type": "start", "conversation_id": conv.id, "access": access})
         log.info("Assist (%s, access %s) %s: %s", channel, access, who, req["text"])
+        reason = conv.meter.over() if conv.meter is not None else ""
+        if reason:  # a fixed sentence, no request to Claude; the conversation stays as it was
+            log.warning("Assist %s: %s limit reached (today %s): fixed answer without Claude", who,
+                        "conversation" if reason == limits.CONVERSATION else "daily", conv.meter.describe())
+            emit({"type": "text", "text": limits.sentence(reason, lang)})
+            emit({"type": "end", "conversation_id": conv.id, "continue_conversation": False})
+            return
+        if conv.meter is not None:
+            conv.meter.message()
         conv.person, conv.channel, conv.language, conv.label = person, channel, lang, who
         conv.device = req["device_name"] or req["area_name"]
         if not conv.messages:
@@ -380,7 +406,7 @@ def _turn(brain, cfg, conv: Conversation, person: dict, req: dict, lang: str, wh
                        actions=conv.actions, counters=conv.counters, before_tool=before_tool,
                        web=person["web"], who=f"{who} (assist {channel})", call=requester(person, req),
                        on_server_tool=lambda name: emit({"type": "tool_call", "name": name, "server": True}),
-                       channel=channel, on_tool_result=on_tool_result)
+                       channel=channel, on_tool_result=on_tool_result, meter=conv.meter)
         except Exception as e:  # noqa: BLE001  the client gets the reason instead of a stream that just ends
             log.exception("Assist request failed")
             emit({"type": "error", "message": f"{type(e).__name__}: {e}"[:300]})

@@ -968,6 +968,10 @@ def on_incoming(call):
         if task and not _task_session(session):  # cancelled while it rang
             session.hangup()
             return
+        if not task:  # limits per person (#106); a call back for a task belongs to the task, like an outbound call
+            session.meter = brain.usage.meter(memory.who(caller, number), rights, "phone",
+                                              name=caller_label(caller, number) or number,
+                                              rule=bool(caller) and config.is_rule(caller))
         session.run(outbound=False, caller=number, access=rights,
                     language=(task or {}).get("language") or lang_for(caller),
                     caller_name=name, instructions=instructions,
@@ -1298,7 +1302,7 @@ class Handler(BaseHTTPRequestHandler):
                 gone.set()
 
         try:
-            assist.converse(brain, cfg, conversations, req, emit, gone.is_set, OWNER_FIRST, recall)
+            assist.converse(brain, cfg, conversations, req, emit, gone.is_set, OWNER_FIRST, recall, brain.usage)
         except Exception as e:  # noqa: BLE001  the headers are out: the reason goes into the stream
             log.exception("Brain Assist request failed")
             emit({"type": "error", "message": f"{type(e).__name__}: {e}"[:300]})
