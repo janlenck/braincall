@@ -464,4 +464,7 @@ def load() -> Config:
     if not data.get("timezone") and _valid_timezone(os.environ.get("TZ", "")):
         cfg["timezone"] = os.environ["TZ"]
     cfg["log_dir"] = str(Path(os.path.expandvars(cfg.log_dir)).expanduser()) if cfg.log_dir else str(ROOT / "logs")
+    # what must not be reachable through Samba or the file editor (Brain Memory, #111): /data in the add-on
+    # (run.sh), next to the logs otherwise
+    cfg["data_dir"] = os.environ.get("BRAINCALL_DATA_DIR") or cfg.log_dir
     return cfg

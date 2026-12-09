@@ -773,3 +773,16 @@ def test_busy_blocks_across_the_dst_change_are_not_merged_by_wall_clock(make_ha,
     assert [(s.isoformat(), e.isoformat()) for s, e, _ in blocks] == [
         ("2030-10-27T02:00:00+02:00", "2030-10-27T02:30:00+02:00"),
         ("2030-10-27T02:40:00+01:00", "2030-10-27T03:00:00+01:00")]
+
+
+def test_service_exists(make_ha, monkeypatch):
+    h = make_ha()
+    h.http.routes[("GET", "/services")] = FakeResponse([{"domain": "calendar", "services": {"create_event": {}}},
+                                                        {"domain": "light", "services": {"turn_on": {}}}])
+    assert h.service_exists("calendar.create_event") and h.service_exists("light.turn_on")
+    assert not h.service_exists("script.start_charging")
+    h.http.routes[("GET", "/services")] = FakeResponse({}, 500)
+    assert h.service_exists("light.turn_on")  # kept for 5 minutes
+    monkeypatch.setattr(ha_mod.time, "time", lambda: 10 ** 10)
+    with pytest.raises(Exception):  # noqa: B017  an error is not "no service"
+        h.service_exists("light.turn_on")

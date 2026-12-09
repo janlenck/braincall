@@ -8,10 +8,12 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 
+import brainmemory
 import config
 import contacts as contacts_mod
 import inbox as inbox_mod
 import limits as limits_mod
+import skills as skills_mod
 import tasks as tasks_mod
 import web as web_mod
 
@@ -462,10 +464,50 @@ TOOL_MESSAGES = {
         "required": ["action"],
     },
 }
+TOOL_SKILL_LOOKUP = {
+    "name": "skill_lookup",
+    "description": "How something is done in this home, as an admin taught it (a skill): its steps with the entity "
+                   "ids, checks and whether to ask first. Call it before searching Home Assistant when a request "
+                   "matches one of the skills named in the system prompt. The entities are checked first; a stale "
+                   "skill is not carried out.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "the skill's name, or what the person said"}},
+        "required": ["name"],
+    },
+}
+TOOL_SKILL_EDIT = {
+    "name": "skill_edit",
+    "description": "The skills (admins only). action list: all skills. show: one skill with its file. save: teach a "
+                   "new skill or change one (the same name changes it; fields left out keep their value). forget: "
+                   "delete it. save and forget: call it first without confirmed, the phone system checks it (also the "
+                   "entity ids against Home Assistant) and tells you what to read back; only after a yes, call it "
+                   "again with the same values and confirmed=true.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["list", "show", "save", "forget"]},
+            "name": {"type": "string", "description": "the skill's name, short, in the language it was taught in"},
+            "file": {"type": "string", "description": "save, new skill: its file name, chosen by you from what it "
+                                                      "does, in English, 1-4 words in kebab-case, e.g. heating-on, "
+                                                      "charge-car. Never ask the person and do not read it back"},
+            "description": {"type": "string", "description": "save: one line on what it does"},
+            "aliases": {"type": "array", "items": {"type": "string"},
+                        "description": "save: other phrases people use for it, in every language spoken at home"},
+            "steps": {"type": "string", "description": "save: the steps, one per line, with the exact entity ids, "
+                                                       "services and values, checks before and after"},
+            "entities": {"type": "array", "items": {"type": "string"},
+                         "description": "save: the entity ids it uses (those in the steps are added)"},
+            "confirm": {"type": "boolean", "description": "save: ask the person before carrying it out"},
+            "confirmed": {"type": "boolean", "description": "only true after the caller said yes to the read-back"},
+        },
+        "required": ["action"],
+    },
+}
 # recorded for the summary after the call, and only run for words the caller really finished saying
 MUTATING = ("ha_control", "ha_create_event", "shopping_edit", "shopping_rhythm", "plan_call", "contact_edit",
-            "task_edit", "messages")
-ASKING = ("plan_call", "contact_edit", "task_edit")  # read back and stored only after a yes, checked in code
+            "task_edit", "messages", "skill_edit")
+ASKING = ("plan_call", "contact_edit", "task_edit", "skill_edit")  # read back, stored only after a yes, in code
 ADMIN = frozenset({"admin"})
 MAX_FOLLOW_REQUESTS = 12   # requests of one follow-up after a planned call
 MAX_FOLLOW_CHANGES = 40    # changing tool calls of one follow-up (e.g. ingredients added to the shopping list)
@@ -674,6 +716,7 @@ class Brain:
         self.contacts = None  # contacts.Contacts (set by main): contact_edit for admins
         self.shopping = None  # shopping.Shopping while the automatic shopping list is on (set by main)
         self.inbox = None  # inbox.Inbox: the calls taken for the owner, messages tool for admins (set by main)
+        self.skills = None  # skills.Skills: the skill memory (#106, set by main)
 
     def tools_for(self, access, web=None, messages=None, limits=None, grants=None, meter=None) -> list:
         """The tools a caller gets: the code decides what is allowed, not the prompt.
@@ -698,11 +741,20 @@ class Brain:
             tools.append(TOOL_CONTACT_EDIT)
         if self.inbox is not None and "admin" in access:
             tools.append(self.tool_messages)
+        if self._skills_for(access):
+            if "admin" in access:
+                tools.append(TOOL_SKILL_EDIT)
+            if "admin" in access or self.skills.names():
+                tools.append(TOOL_SKILL_LOOKUP)
         if web_mod.allowed(self.cfg, access, web):
             search, fetch, _ = limits or web_mod.turn_limits(self.cfg, (meter or self.system_meter).web_left(),
                                                              messages or [])
             tools = tools + web_mod.tools(self.cfg, search, fetch)
         return tools
+
+    def _skills_for(self, access) -> bool:
+        """Skills for everyone with access to the house (not guests), while Home Assistant is set up."""
+        return self.skills is not None and self.ha.enabled and bool(set(access) - {"guest"})
 
     def _ha_tools_for(self, access) -> list:
         if "admin" in access:
@@ -725,9 +777,10 @@ class Brain:
         return self.tasks is not None and "admin" in access
 
     def system(self, language: str = "de", web: bool = False, exhausted=(), planning: bool = False,
-               channel: str = "phone") -> str:
+               channel: str = "phone", access=frozenset()) -> str:
         """web: the web tools are in this call; exhausted: web tools whose daily limit is used up;
-        planning: the caller may plan calls (plan_call); channel: "phone", or "voice" / "text" for Brain Assist."""
+        planning: the caller may plan calls (plan_call); channel: "phone", or "voice" / "text" for Brain Assist;
+        access: for the skills (names, and teaching for admins)."""
         now = datetime.now(ZoneInfo(self.cfg.timezone)).strftime("%A, %Y-%m-%d %H:%M")
         fillers = ("- While you use tools the phone system already plays a short waiting phrase such as \"one moment, "
                    "let me check\"; do not announce lookups yourself.\n" if self.cfg.fillers else "")
@@ -743,6 +796,11 @@ class Brain:
             if exhausted:
                 prompt += (f"- The daily limit for {' and '.join(exhausted)} is used up: do not use "
                            f"{'them' if len(exhausted) > 1 else 'it'} today; say so if the caller asks for a lookup.\n")
+        if self._skills_for(access):
+            try:
+                prompt += self.skills.note("admin" in access)
+            except Exception:  # noqa: BLE001  the skills must never stop a conversation
+                log.exception("Reading the skills failed")
         prompt += "\n" + LANG_RULES.get(language, LANG_RULES["auto"])
         if self.cfg.extra_prompt:
             prompt += "\n" + self.cfg.extra_prompt
@@ -759,6 +817,8 @@ class Brain:
             log.warning("Tool %s not allowed for access %s", block.name, ",".join(sorted(access)))
             return "Not allowed in this call."
         try:
+            if block.name == "skill_lookup":
+                return self.skills.lookup(str(i.get("name") or ""), admin="admin" in access)
             if block.name == "ha_search":
                 return self.ha.search(i.get("query", ""))
             if block.name == "ha_list":
@@ -1105,6 +1165,62 @@ class Brain:
             return None, f"Not planned: the callee cannot be saved as a contact: {contacts_mod.problems(errors)}."
         return data, ""
 
+    def _skill_edit(self, block, tools: list, messages: list, counters: dict, call: dict | None = None) -> str:
+        """skill_edit (admins, #106): lists and shows skills, or checks a new or changed skill (entity ids against
+        Home Assistant) and stores or forgets it only once the caller said something after the read-back."""
+        log.debug("Tool %s %s", block.name, block.input)
+        if block.name not in {t["name"] for t in tools} or self.skills is None:
+            return "Not allowed in this call."
+        data = block.input or {}
+        action = str(data.get("action") or "").strip()
+        name = " ".join(str(data.get("name") or "").split())
+        if action == "list":
+            return self.skills.listing()
+        if action == "show":
+            return self.skills.show(name)
+        if action not in ("save", "forget"):
+            return "Unknown action."
+        pending = counters.setdefault("skill_confirm", {})
+        if action == "forget":
+            skill, candidates = self.skills.find(name)
+            if skill is None or skills_mod.slug(skill["name"]) != skills_mod.slug(name):
+                names = ", ".join(s["name"] for s in candidates) or ", ".join(self.skills.names()) or "none"
+                return f"No skill named {name!r}: ask which one is meant. Skills: {names}."
+            key = json.dumps(["forget", skill["path"], skill["version"]])
+            if data.get("confirmed") and key in pending and web_mod.caller_spoke_since(messages, pending[key]):
+                del pending[key]
+                try:
+                    self.skills.forget(skill)
+                except brainmemory.Conflict:
+                    return "Not forgotten: the skill was changed meanwhile. Show it again and ask once more."
+                return f"Forgotten: {skill['name']}. Tell the caller briefly."
+            pending[key] = len(messages)
+            return (f"Checked, NOT forgotten yet. Ask briefly whether the skill “{skill['name']}” should be forgotten. "
+                    "Only after a yes, call skill_edit again with action forget, the same name and confirmed=true.")
+        who = str((call or {}).get("name") or "").strip() or "an admin"
+        channel = str((call or {}).get("channel") or "phone")
+        wanted, why = self.skills.preview(data, who, "phone" if channel == "phone" else f"assist {channel}")
+        if wanted is None:
+            return why
+        # everything that is stored, except the time it was taught (a yes a minute later is the same yes)
+        key = json.dumps(["save", wanted["path"], wanted["if_version"],
+                          re.sub(r"(?m)^taught: .*$", "", wanted["content"])])
+        if data.get("confirmed") and key in pending and web_mod.caller_spoke_since(messages, pending[key]):
+            del pending[key]
+            try:
+                self.skills.save(wanted)
+            except brainmemory.Conflict:
+                return "Not stored: the skill was changed meanwhile. Show it again and read the change back once more."
+            except (OSError, ValueError) as e:
+                return f"Not stored: {e}."
+            return (f"Stored: the skill “{wanted['name']}”. It applies at once, for everyone, on the phone and in "
+                    "Brain Assist. Tell the caller briefly.")
+        pending[key] = len(messages)
+        return (f"Checked, NOT stored yet ({'a new skill' if wanted['new'] else 'a change of the skill'}). Read it "
+                f"back briefly: the name “{wanted['name']}”, the steps"
+                + (", and that you will ask before doing it" if wanted["confirm"] else "")
+                + ". Only after a yes, call skill_edit again with the same values and confirmed=true.")
+
     def _contact_edit(self, block, tools: list, messages: list, counters: dict) -> str:
         """contact_edit (admins): shows a contact, or checks a change and stores it only once the caller said
         something after it was read back (like plan_call). Never gives or takes admin."""
@@ -1346,7 +1462,7 @@ class Brain:
         if assist:
             tools = [t for t in tools if t.get("name") != "hang_up"]
         system = self.system(language, web=web_ok, exhausted=limits[2] if limits else (),
-                             planning=self.planning(access), channel=channel)
+                             planning=self.planning(access), channel=channel, access=() if mailbox else access)
         used = self._used(meter)
         try:
             return self._loop(messages, on_sentence, should_abort, access, tools, system, actions, counters,
@@ -1459,6 +1575,7 @@ class Brain:
                     out = (self._plan_call(b, tools, messages, counters, call) if b.name == "plan_call"
                            else self._contact_edit(b, tools, messages, counters) if b.name == "contact_edit"
                            else self._task_edit(b, tools, messages, counters, call) if b.name == "task_edit"
+                           else self._skill_edit(b, tools, messages, counters, call) if b.name == "skill_edit"
                            else self._run_tool(b, tools, access, counters, call))
                     if after_tool is not None:
                         after_tool(b.name, time.monotonic() - t0)

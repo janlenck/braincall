@@ -36,6 +36,7 @@ from pyVoIP.VoIP import CallState, PhoneStatus, VoIPPhone  # noqa: E402  (must b
 from pyVoIP.SIP import SIPMessageType  # noqa: E402
 
 import assist  # noqa: E402
+import brainmemory  # noqa: E402
 import config  # noqa: E402
 import contacts  # noqa: E402
 import inbox  # noqa: E402
@@ -47,6 +48,7 @@ import models  # noqa: E402
 import phrases  # noqa: E402
 import rhythm  # noqa: E402
 import shopping  # noqa: E402
+import skills  # noqa: E402
 import tasks  # noqa: E402
 from brain import Brain  # noqa: E402
 from ha import HA  # noqa: E402
@@ -97,6 +99,9 @@ calls = memory.CallMemory(_LOGDIR / "calls.jsonl", memory.parse_days(cfg.caller_
 # the calls taken for the owner (#104): told when they call in, messages tool; whatever caller_memory is
 owner_inbox = inbox.Inbox(_LOGDIR / inbox.FILE, cfg.country_code, cfg.timezone)
 brain.inbox = owner_inbox
+# the skill memory (#106) in the Brain Memory store (#111): /data/memory in the add-on, next to the logs otherwise
+memory_store = brainmemory.Store(Path(cfg.data_dir) / "memory")
+brain.skills = skills.Skills(memory_store, ha, cfg)
 task_store = tasks.TaskStore(_LOGDIR / "tasks.json", cfg) if cfg.tasks and PHONE else None
 brain.tasks = task_store
 
