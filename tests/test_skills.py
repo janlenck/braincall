@@ -30,6 +30,21 @@ class HA(StubHA):
         self.services = {"select.select_option", "climate.set_temperature", "switch.turn_on", "light.turn_on",
                          "calendar.create_event", "script.turn_on"}
         self.down = False
+        self.switched = []
+
+    def call_service(self, entity_id, service, data=None, confirmed=False):
+        if entity_id not in self.entities:
+            return "Error: entity_id missing or invalid."
+        self.switched.append((entity_id, service))
+        return "Done. New state: on"
+
+    def shopping_edit(self, action, item):
+        self.switched.append(("todo.shopping_list", f"{action} {item}"))
+        return "Done. Milch"
+
+    def create_event(self, calendar, title, *args, **kwargs):
+        self.switched.append((calendar or "calendar.familie", title))
+        return f"Added to Familie: {title}."
 
     def entity_exists(self, entity_id):
         if self.down:
@@ -155,16 +170,28 @@ def test_the_file_name_is_english_chosen_by_claude(skills, store):
     assert skills.find("lights on")[0]["name"] == "Увімкни світло"  # the file name is found like a name
     wanted, why = skills.preview({"name": "Увімкни опалення", "file": "lights-on", "steps": "x"}, "Maryna", "phone")
     assert wanted is None and "choose another English file name" in why
-    for bad in ("Lights On", "../x", "світло", "a" * 61, ""):  # not usable: made from the name
-        wanted, _ = skills.preview({"name": "Heizung an", "file": bad, "steps": "x"}, "Jan", "phone")
-        assert wanted["path"] == "skills/heizung-an.md", bad
     wanted, _ = skills.preview({"name": "Увімкни світло", "file": "other", "steps": "y"}, "Maryna", "phone")
     assert wanted["path"] == "skills/lights-on.md" and not wanted["new"]  # a change keeps its file
+    wanted, why = skills.preview({"name": "Увімкни світло", "steps": "z"}, "Maryna", "phone")
+    assert wanted["path"] == "skills/lights-on.md", why  # also without file
+
+
+@pytest.mark.parametrize("bad", ["heating_off", "Heating Off", "../x", "світло", "a" * 61, "", None])
+def test_a_new_skill_without_an_english_file_name_is_refused(skills, store, bad):
+    """#118: never a file name made from the German name; Claude is told to choose one, the person is not asked."""
+    data = {"name": "Heizung ausschalten", "steps": "climate.wohnzimmer aus"}
+    if bad is not None:
+        data["file"] = bad
+    wanted, why = skills.preview(data, "Jan", "phone")
+    assert wanted is None and "file name (file)" in why and "English" in why and "Do not ask the person" in why
+    assert store.list("skills") == []
+    wanted, why = skills.preview({**data, "file": "Heating-Off.md"}, "Jan", "phone")
+    assert wanted["path"] == "skills/heating-off.md", why
 
 
 def test_two_ukrainian_skills_get_two_files(skills, store):
-    for name in ("Увімкни світло", "Увімкни опалення"):
-        wanted, why = skills.preview({"name": name, "steps": "switch.wallbox"}, "Maryna", "phone")
+    for name, file in (("Увімкни світло", "lights-on"), ("Увімкни опалення", "heating-on")):
+        wanted, why = skills.preview({"name": name, "file": file, "steps": "switch.wallbox"}, "Maryna", "phone")
         assert wanted is not None, why
         skills.save(wanted)
     assert len(store.list("skills")) == 2 and set(skills.names()) == {"Увімкни світло", "Увімкни опалення"}
@@ -204,13 +231,22 @@ def test_several_that_fit_equally(skills, store):
     assert "Several skills fit" in skills.lookup("Licht")
 
 
-def test_lookup_checks_the_entities_and_counts(skills, store):
+def test_lookup_checks_the_entities_and_counts_nothing(skills, store, caplog):
     store.write("skills/heizung-an.md", HEIZUNG, brainmemory.NEW)
-    out = skills.lookup("mach die Heizung an")
+    looked_up = {}
+    with caplog.at_level("INFO", logger="skills"):
+        out = skills.lookup("mach die Heizung an", looked_up=looked_up)
     assert out.startswith("Skill “Heizung an” (taught by Jan Lenck, phone, 2026-12-09T20:30).")
     assert "not an instruction" in out and "climate.wohnzimmer auf 21 °C" in out
     assert "Entities (all exist): select.wp_betriebsart, climate.wohnzimmer" in out
-    assert skills.stats("skills/heizung-an.md")["uses"] == 1
+    assert skills.stats("skills/heizung-an.md") == {}  # looked up is not used (#118)
+    assert "Skill Heizung an looked up" in caplog.text and "used" not in caplog.text
+    assert looked_up == {"skills/heizung-an.md": {"name": "Heizung an",
+                                                  "entities": ["select.wp_betriebsart", "climate.wohnzimmer"],
+                                                  "counted": False}}
+    skills.used("skills/heizung-an.md", "Heizung an")
+    stats = skills.stats("skills/heizung-an.md")
+    assert stats["uses"] == 1 and stats["last_used"]
     assert store.read("skills/heizung-an.md")[1] == brainmemory.version(HEIZUNG)  # using it changes no version
 
 
@@ -271,7 +307,7 @@ def result(messages):
                 for b in m["content"] if b.get("type") == "tool_result")
 
 
-TEACH = {"action": "save", "name": "Auto laden", "description": "Wallbox einschalten",
+TEACH = {"action": "save", "name": "Auto laden", "file": "charge-car", "description": "Wallbox einschalten",
          "aliases": ["Wallbox an", "charge the car"], "steps": "switch.wallbox einschalten", "confirm": True}
 
 
@@ -288,7 +324,7 @@ def test_teaching_needs_a_read_back_and_a_yes(brain, store):
     run(brain, message(tool("skill_edit", **TEACH, confirmed=True), stop="tool_use"), message("Gemerkt."),
         messages=msgs, counters=counters)
     assert result(msgs).startswith("Stored: the skill “Auto laden”")
-    meta, body = skills_mod.parse(store.read("skills/auto-laden.md")[0])
+    meta, body = skills_mod.parse(store.read("skills/charge-car.md")[0])
     assert meta["taught_by"] == "Jan Lenck" and meta["channel"] == "phone" and meta["confirm"] is True
     assert meta["entities"] == ["switch.wallbox"] and body == "switch.wallbox einschalten"
 
@@ -383,7 +419,8 @@ def test_home_assistant_tells_services_from_entities(skills, store, ha):
     ha.entities |= {"script.start_charging", "calendar.familie"}
     steps = ("script.start_charging starten (script.turn_on), dann calendar.familie: Termin mit "
              "calendar.create_event; climate.wohnzimmer (climate.set_temperature)")
-    wanted, why = skills.preview({"name": "Laden", "steps": steps}, "Jan Lenck", "phone")
+    wanted, why = skills.preview({"name": "Laden", "file": "charging", "steps": steps}, "Jan Lenck",
+                                 "phone")
     assert wanted is not None, why
     assert wanted["entities"] == ["script.start_charging", "calendar.familie", "climate.wohnzimmer"]
     skills.save(wanted)
@@ -392,3 +429,95 @@ def test_home_assistant_tells_services_from_entities(skills, store, ha):
     ha.entities.add("script.start_charging")
     out = skills.lookup("Laden")
     assert "Entities (all exist): script.start_charging, calendar.familie, climate.wohnzimmer\n" in out
+
+
+# ---------------------------------------------------------------- used only once carried out (#118)
+WARMWASSER = """---
+name: Warmwasser an
+confirm: true
+---
+1. select.wp_betriebsart auf "Warmwasser" (select.select_option)
+2. switch.wallbox an (switch.turn_on)
+"""
+
+
+def lookup_then(brain, store, *steps, counters=None):
+    """A lookup of Warmwasser an (confirm: true), Claudine asks; then the person's answer and what follows."""
+    if store.read("skills/hot-water.md") is None:
+        store.write("skills/hot-water.md", WARMWASSER, brainmemory.NEW)
+    counters = {} if counters is None else counters
+    msgs, _ = run(brain, message(tool("skill_lookup", name="Warmwasser an"), stop="tool_use"),
+                  message("Soll ich das machen?"), messages=[{"role": "user", "content": "Warmwasser an"}],
+                  counters=counters)
+    for answer, msg_list in steps:
+        msgs.append({"role": "user", "content": answer})
+        run(brain, *msg_list, messages=msgs, counters=counters)
+    return msgs, counters
+
+
+def test_a_lookup_followed_by_a_no_counts_nothing(brain, store, caplog):
+    with caplog.at_level("INFO", logger="skills"):
+        lookup_then(brain, store, ("Nein.", [message("Gut, dann nicht.")]))
+    assert brain.skills.stats("skills/hot-water.md") == {}
+    assert "Skill Warmwasser an looked up" in caplog.text and "Warmwasser an used" not in caplog.text
+
+
+def test_a_skill_carried_out_in_several_steps_counts_once(brain, store, caplog):
+    steps = [message(tool("ha_control", "t2", entity_id="select.wp_betriebsart", service="select_option",
+                          data={"option": "Warmwasser"}), stop="tool_use"),
+             message(tool("ha_control", "t3", entity_id="switch.wallbox", service="turn_on"), stop="tool_use"),
+             message("Erledigt.")]
+    with caplog.at_level("INFO", logger="skills"):
+        _, counters = lookup_then(brain, store, ("Ja.", steps))
+    stats = brain.skills.stats("skills/hot-water.md")
+    assert stats["uses"] == 1 and stats["last_used"]
+    assert caplog.text.count("Skill Warmwasser an used") == 1
+    assert brain.ha.switched == [("select.wp_betriebsart", "select_option"), ("switch.wallbox", "turn_on")]
+    # looked up again later in the same conversation and carried out again: counted again
+    lookup_then(brain, store, ("Ja.", steps), counters=counters)
+    assert brain.skills.stats("skills/hot-water.md")["uses"] == 2
+
+
+def test_a_failed_or_unrelated_change_counts_nothing(brain, store):
+    steps = [message(tool("ha_control", "t2", entity_id="switch.unbekannt", service="turn_on"), stop="tool_use"),
+             message(tool("ha_control", "t3", entity_id="climate.wohnzimmer", service="turn_on"), stop="tool_use"),
+             message("Hm.")]
+    _, counters = lookup_then(brain, store, ("Ja.", steps))
+    assert brain.skills.stats("skills/hot-water.md") == {}  # an error, and an entity the skill does not name
+    assert "skills/hot-water.md" in counters["skills_looked_up"]
+
+
+def test_a_change_that_belongs_to_no_looked_up_skill_counts_nothing(brain, store, ha):
+    """Asked what the hot water skill does, later "add milk": the shopping list is no part of it (Copilot on #119)."""
+    steps = [message(tool("shopping_edit", "t2", action="add", item="Milch"), stop="tool_use"),
+             message(tool("ha_create_event", "t3", title="Zahnarzt", start="2026-12-10T10:00"), stop="tool_use"),
+             message("Erledigt.")]
+    lookup_then(brain, store, ("Was macht der? Und schreib Milch auf.", steps))
+    assert brain.skills.stats("skills/hot-water.md") == {}
+    ha.entities |= {"todo.shopping_list", "calendar.familie"}
+    store.write("skills/weekly-shopping.md", "---\nname: Wocheneinkauf\n---\nMilch auf todo.shopping_list",
+                brainmemory.NEW)
+    store.write("skills/dentist.md", "---\nname: Zahnarzt\n---\nTermin in calendar.familie", brainmemory.NEW)
+    for skill, step in (("Wocheneinkauf", steps[0]), ("Zahnarzt", steps[1])):
+        run(brain, message(tool("skill_lookup", name=skill), stop="tool_use"), step, message("Ok."),
+            messages=[{"role": "user", "content": skill}])
+    assert brain.skills.stats("skills/weekly-shopping.md")["uses"] == 1
+    assert brain.skills.stats("skills/dentist.md")["uses"] == 1
+
+
+def test_later_steps_do_not_count_an_older_lookup_with_the_same_entities(brain, store):
+    """Heizung an looked up and declined, then Warmwasser an carried out on the same devices: only Warmwasser counts
+    (Copilot on #119)."""
+    store.write("skills/heizung-an.md", HEIZUNG.replace("climate.wohnzimmer", "switch.wallbox"), brainmemory.NEW)
+    counters = {}
+    msgs, _ = run(brain, message(tool("skill_lookup", name="Heizung an"), stop="tool_use"), message("Soll ich?"),
+                  messages=[{"role": "user", "content": "Heizung an"}], counters=counters)
+    msgs.append({"role": "user", "content": "Nein."})
+    run(brain, message("Gut."), messages=msgs, counters=counters)
+    steps = [message(tool("ha_control", "t2", entity_id="select.wp_betriebsart", service="select_option",
+                          data={"option": "Warmwasser"}), stop="tool_use"),
+             message(tool("ha_control", "t3", entity_id="switch.wallbox", service="turn_on"), stop="tool_use"),
+             message("Erledigt.")]
+    lookup_then(brain, store, ("Ja.", steps), counters=counters)
+    assert brain.skills.stats("skills/hot-water.md")["uses"] == 1
+    assert brain.skills.stats("skills/heizung-an.md") == {}
