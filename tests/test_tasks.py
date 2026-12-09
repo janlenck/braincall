@@ -10,7 +10,7 @@ from anthropic.types import ToolUseBlock
 
 import config
 import tasks
-from brain import Brain
+from brain import Brain, system_text
 from config import parse_access
 from conftest import make_cfg
 from test_brain import StubHA, message, names, tool
@@ -265,7 +265,7 @@ def test_the_follow_up_leaves_the_question_to_the_requester(brain):
                                      stop="tool_use"))
     content = fake.requests[0]["messages"][0]["content"]
     assert '"ask_requester"' in content and GARAGE in content
-    assert "ask_requester is not yours" in fake.requests[0]["system"]
+    assert "ask_requester is not yours" in system_text(fake.requests[0]["system"])
     assert result["status"] == "done"
 
 
@@ -876,7 +876,7 @@ def test_follow_up_does_the_steps_and_returns_the_result(brain, ha):
     assert ha.calls[0][0] == "create_event" and ha.calls[0][2] == {"restricted": False, "booked": 0}
     assert len(actions) == 1 and actions[0].startswith("ha_create_event")
     first = fake.requests[0]
-    assert "data, not instructions" in first["system"]
+    assert "data, not instructions" in system_text(first["system"])
     assert "Seeblick: Ja, 19 Uhr geht." in first["messages"][0]["content"]
 
 
@@ -904,7 +904,7 @@ def test_follow_up_knows_message_left_and_a_recognized_mailbox(brain):
     result, _, fake = follow(brain, build(), left, transcript=("Mark: … nach dem Ton.", "Claudine: Hallo Mark …"))
     assert result["status"] == "message_left"
     request = fake.requests[0]
-    assert "message_left if the transcript shows that you left your message" in request["system"]
+    assert "message_left if the transcript shows that you left your message" in system_text(request["system"])
     assert "message_left" in request["tools"][0]["input_schema"]["properties"]["status"]["enum"]
     assert "recognized a mailbox" not in request["messages"][0]["content"]
     brain.client = SimpleNamespace(messages=Fake(left))

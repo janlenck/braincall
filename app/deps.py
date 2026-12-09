@@ -10,7 +10,7 @@ from pathlib import Path
 # import name -> pip package
 REQUIRED = {
     "pyVoIP": "pyVoIP==1.6.8",
-    "anthropic": "anthropic>=0.80",  # web search and web fetch result blocks (#52)
+    "anthropic": "anthropic>=0.83",  # web search and web fetch result blocks (#52), top-level cache_control (#31)
     "requests": "requests>=2.31",
     "websocket": "websocket-client>=1.7",
     "numpy": "numpy>=1.26",
