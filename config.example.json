@@ -119,7 +119,7 @@
   "max_messages_per_conversation_others": 20,
   "max_messages_per_day": 300,
   "max_messages_per_day_others": 50,
-  "max_tokens_per_day": 5000000,      // input and output, all tool rounds
+  "max_tokens_per_day": 5000000,      // all tool rounds, by price: cache reads 0.1, writes 1.25
   "max_tokens_per_day_others": 1000000,
   "barge_in": true,                   // caller may interrupt the assistant
   "barge_in_min_ms": 1000,            // how long the caller must speak to interrupt

@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from anthropic.types import Usage
 
 import assist
 import limits
@@ -150,9 +151,57 @@ def test_a_turn_counts_its_tokens_for_the_person(cfg):
 
 
 def test_tokens_per_response():
+    """Weighted by price (#120): cache reads 0.1, cache writes 1.25, input and output in full; rounded once."""
     usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_creation_input_tokens=None,
                             cache_read_input_tokens=100)
-    assert limits.tokens_of(usage) == 115 and limits.tokens_of(None) == 0
+    assert limits.tokens_of(usage) == 25 and limits.tokens_of(None) == 0
+    # the skill from the issue: 75,622 read, 1,768 written, 14 input, 417 output = 77,821 raw
+    usage = SimpleNamespace(input_tokens=14, output_tokens=417, cache_creation_input_tokens=1768,
+                            cache_read_input_tokens=75622)
+    assert limits.tokens_of(usage) == 10203
+    assert sum(limits.raw_tokens(usage).values()) == 77821
+
+
+@pytest.mark.parametrize("usage, tokens", [
+    (SimpleNamespace(input_tokens=7, output_tokens=3), 10),  # no cache fields
+    (SimpleNamespace(input_tokens=None, output_tokens=4, cache_creation_input_tokens=None,
+                     cache_read_input_tokens=None), 4),
+    (SimpleNamespace(input_tokens=0, output_tokens=0, cache_creation_input_tokens=0, cache_read_input_tokens=0), 0),
+    (SimpleNamespace(input_tokens="x", output_tokens=2, cache_read_input_tokens=30), 5),
+])
+def test_tokens_without_cache_fields_or_none(usage, tokens):
+    assert limits.tokens_of(usage) == tokens
+
+
+def test_a_turn_counts_cached_tokens_at_their_price_and_logs_the_raw_ones(cfg, caplog):
+    brain = Brain(cfg, StubHA())
+    answer = message("Hallo.")
+    answer.usage = Usage(input_tokens=14, output_tokens=417, cache_creation_input_tokens=1768,
+                         cache_read_input_tokens=75622)
+    brain.client = SimpleNamespace(messages=FakeMessages(answer))
+    m = brain.usage.meter({"contact": "c1"}, ADMIN, "phone", name="Jan")
+    with caplog.at_level("DEBUG", logger="brain"):
+        brain.turn([{"role": "user", "content": "Hi"}], lambda s: None, lambda: False, access=ADMIN, meter=m)
+    assert brain.usage.totals("contact:c1")["tokens"] == 10203
+    assert ("10,203 tokens in this turn (weighted; raw 75,622 cache read, 1,768 cache written, 14 input, 417 output)"
+            in caplog.text)
+
+
+def test_ordinary_requests_reach_the_message_limit_before_the_token_limit(cfg, usage):
+    """Defaults for everyone else: 50 messages, 1,000,000 tokens. A message of about 47,000 raw tokens, mostly read
+    from the cache (#120), no longer stops a person after about 20 messages."""
+    request = SimpleNamespace(input_tokens=10, output_tokens=200, cache_creation_input_tokens=900,
+                              cache_read_input_tokens=15000)
+    m = usage.meter({"contact": "c2"}, READ, "phone")  # only the daily limits, not those of a conversation
+    for n in range(1, 51):
+        assert m.over() == "", n
+        m.message()
+        for _ in range(3):  # three requests (tool rounds) per message
+            m.add(tokens=limits.tokens_of(request))
+    assert sum(limits.raw_tokens(request).values()) * 3 > 47000
+    assert m.over() == limits.DAY
+    today = usage.totals("contact:c2")
+    assert today["messages"] == 50 and today["tokens"] < 1_000_000
 
 
 # ---------------------------------------------------------------- Brain Assist

@@ -153,8 +153,9 @@ configuration:
   max_tokens_per_day:
     name: Tokens pro Tag (Admins)
     description: >-
-      Pro Person, Ein- und Ausgabe aller Tool-Runden, Telefon und Brain Assist zusammen. Schutz gegen teure
-      Ausreißer. 0 = keine Grenze.
+      Pro Person, alle Tool-Runden, Telefon und Brain Assist zusammen. Nach Preis gewichtet: Ein- und Ausgabe voll,
+      aus dem Cache gelesene Tokens 0,1, in den Cache geschriebene 1,25. Schutz gegen teure Ausreißer.
+      0 = keine Grenze.
   max_tokens_per_day_others:
     name: Tokens pro Tag (alle anderen)
     description: Wie oben, pro Person für alle anderen Kontakte und die „*“-Regeln. 0 = keine Grenze.
