@@ -17,7 +17,8 @@ answer comes in the language the question is written in (#106, parts 2 and 3).
 - `web_max_searches_per_day` and `web_max_fetches_per_day` now count per admin instead of for all calls together
   (same default 50, a value set before stays); new `web_max_searches_per_day_others` and
   `web_max_fetches_per_day_others` (10). Outbound calls, call backs for a task and the evaluation of planned calls
-  count as `system` with the admins' values. `web-usage.json` is no longer used
+  count their tokens and web lookups as `system` with the admins' web limits per day; the message and token limits
+  never cut them off. `web-usage.json` is no longer used
 - Usage per person and channel (messages, tokens, searches, pages) in `usage.json`, earlier days in
   `usage-history.jsonl`; the debug log shows each answer's tokens and the day so far
 - Brain Assist chat: the language of the message wins over the pipeline language and the entry's language. Seen

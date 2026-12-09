@@ -875,9 +875,14 @@ class CallSession:
         self._note_heard(heard)  # a speculative start too: the call ends either way
         log.warning("%s: daily limit reached (today %s): fixed answer without Claude, hanging up", self.caller_label,
                     self.meter.describe())
-        text = limits.sentence(reason, ph.lang_of(self.language, self.last_text) or "de", phone=True)
+        lang = ph.lang_of(self.language, self.last_text) or ph.detect(self.last_text) or "de"
+        text = limits.sentence(reason, lang, phone=True)
         self.transcript.append(f"[Daily limit of {self.caller_label} reached: the phone system said “{text}” "
                                "and hung up]")
+        with self._answer_lock:  # like _end_at_limit: more speech must not drop the sentence (restart)
+            self._thinking = False
+            self.restart.clear()
+        self.interrupt.clear()
         self.say(text)
         self.wait_spoken()
         return True

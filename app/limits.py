@@ -69,6 +69,11 @@ def person_key(whom: dict | None, country_code: str = "") -> str:
     return "unknown"
 
 
+def is_admin(access, rule: bool = False) -> bool:
+    """The admins' limits: access admin, and not through a "*" rule."""
+    return "admin" in (access or ()) and not rule
+
+
 def tokens_of(usage) -> int:
     """Input and output tokens of one response (usage of the API), cache reads and writes included."""
     if usage is None:
@@ -125,8 +130,11 @@ class Usage:
                         f.write(json.dumps({"day": self.day, "people": self.people}, ensure_ascii=False) + "\n")
                 except OSError as e:
                     log.warning("Saving %s failed: %s", self.history, e)
+            had = bool(self.day)
             self.day = today
             self.people = {}
+            if had:  # the old day is archived once, also if no count follows before a restart
+                self._save()
 
     def _save(self):
         try:
@@ -174,8 +182,7 @@ class Usage:
     def meter(self, whom: dict | None, access, channel: str, name: str = "", rule: bool = False) -> "Meter":
         """The meter of one person for a call or a conversation. rule: the person came in through a "*" entry,
         which counts as everyone else even with access admin."""
-        admin = "admin" in (access or ()) and not rule
-        return Meter(self, person_key(whom, self.cfg.country_code or ""), admin, channel, name)
+        return Meter(self, person_key(whom, self.cfg.country_code or ""), is_admin(access, rule), channel, name)
 
     def system(self) -> "Meter":
         """Outbound calls and the evaluation of planned calls."""

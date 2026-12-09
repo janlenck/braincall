@@ -786,8 +786,9 @@ phone and Brain Assist together and starts at midnight. Two levels, each an opti
   Limit erreicht. Bitte ein neues Gespräch beginnen." when the conversation is too long. The others are not affected.
 - On the phone `max_call_minutes` limits a call, so messages per conversation only count in Brain Assist (a
   conversation there lasts until 15 minutes without a request).
-- Outbound calls, call backs for a task and the evaluation of planned calls count as `system` with the admins'
-  limits: an admin planned them, and they are limited by the task settings.
+- Outbound calls, call backs for a task and the evaluation of planned calls count their tokens and web lookups as
+  `system`, with the admins' daily web limits. The message and token limits never cut them off: an admin planned
+  them, and `outbound_max_calls_per_day` and `task_max_steps` limit them.
 - Users and devices without an entry cost nothing (a fixed sentence); unknown callers are not answered.
 - Usage per person and channel: today in `logs/usage.json`, earlier days in `logs/usage-history.jsonl` (one line
   per day). The debug log shows each answer's tokens and the day so far.

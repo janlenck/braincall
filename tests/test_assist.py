@@ -670,8 +670,10 @@ def test_web_follows_the_entries(brain):
 @pytest.mark.parametrize("text, lang", [
     ("Heizung an", "de"), ("Licht an", "de"), ("Wie warm ist es hier?", "de"), ("Rollläden runter", "de"),
     ("ja", "de"), ("Turn on the lights", "en"), ("lights off", "en"), ("Is the garage door open?", "en"),
-    ("Увімкни світло", "uk"), ("ok", ""), ("21", ""), ("Bonjour, comment ça va", ""), ("Включи свет", "uk"),
-    ("Выключи свет в ванной, пожалуйста", ""),  # Russian only: no Ukrainian phrases for it
+    ("Увімкни світло", "uk"), ("ok", ""), ("21", ""), ("Bonjour, comment ça va", ""),
+    ("Schedule a call with Walter", "en"), ("Schalte das Licht aus", "de"), ("Schlafzimmer warm?", "de"),
+    ("Включи свет", ""), ("Как дела?", ""),  # Russian or Ukrainian: no letter only Ukrainian has
+    ("Выключи свет в ванной, пожалуйста", ""),  # Russian: no Ukrainian phrases for it
 ])
 def test_language_of_a_written_message(text, lang):
     assert phrases.detect(text) == lang

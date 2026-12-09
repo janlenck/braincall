@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 
+import config
 import limits
 import phrases
 import rights
@@ -131,8 +132,9 @@ def identify(callers: list, req: dict) -> dict | None:
         "instructions": " ".join(e["instructions"] for e in entries if e.get("instructions")),
         "language": next((e["language"] for e in entries if e.get("language")), ""),
         "web": False if False in webs else (True if True in webs else None),
-        # came in through a "*" entry: counts as everyone else for the limits (#106), even with access admin
-        "rule": _fold((user or {}).get("ha_user")) == "*" if user is not None else _fold(device["ha_device"]) == "*",
+        # the entry that says who it is (the user's, else the device's) is a "*" rule (config.is_rule, as on the
+        # phone): counts as everyone else for the limits (#106), even with access admin
+        "rule": config.is_rule(user if user is not None else device),
     }
 
 
@@ -323,6 +325,8 @@ def converse(brain, cfg, store: Conversations, req: dict, emit, aborted, owner: 
         if usage is not None and conv.meter is None:
             conv.meter = usage.meter(person["who"], person["access"], "assist", name=person["name"] or who,
                                      rule=person["rule"])
+        elif conv.meter is not None:  # a contact changed meanwhile: the limits of the level it has now
+            conv.meter.admin = limits.is_admin(person["access"], person["rule"])
         _turn(brain, cfg, conv, person, req, lang, who, emit, aborted, owner, recall)
     finally:
         store.release(conv)

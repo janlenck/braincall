@@ -95,23 +95,24 @@ the and is are not no yes what where who when why which how please thanks thank 
 them he she it its it's this that these those with for from to of at be been being do does did can could would
 should have has had turn switch off on lights light heating temperature living room kitchen bedroom hallway
 today tomorrow yesterday now here there weather calendar shopping list set open close tell show much many some any
-about what's there's i'm don't can't won't get make degrees o'clock cold hot hello hi bye
+about what's there's i'm don't can't won't get make degrees o'clock cold hot hello hi bye call schedule remind
+add remove play stop start check need want like just more
 """.split())
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 
 
 def detect(text: str) -> str:
-    """The language of a written message: "de", "en" or "uk"; "" if it is not clear ("ok", "Licht an?" is clear,
-    "ok" is not) or another language. Cyrillic is Ukrainian unless it has only Russian letters."""
+    """The language of a written message: "de", "en" or "uk"; "" if it is not clear ("Licht an" is clear, "ok" is
+    not) or another language. Cyrillic only counts as Ukrainian with a letter Russian does not have (і ї є ґ):
+    "Включи свет" may be either."""
     letters = [c for c in text if c.isalpha()]
     if not letters:
         return ""
     cyr = sum(unicodedata.name(c, "").startswith("CYRILLIC") for c in letters)
     if cyr > len(letters) / 2:
-        low = text.casefold()
-        return "" if re.search("[ыэъё]", low) and not re.search("[іїєґ]", low) else "uk"
+        return "uk" if re.search("[іїєґ]", text.casefold()) else ""
     words = [w.casefold() for w in _WORD.findall(text)]
-    de = sum(w in _DE_WORDS or bool(re.search(r"[äöüß]|sch|(ung|keit|heit|lich|chen)$", w)) for w in words)
+    de = sum(w in _DE_WORDS or bool(re.search(r"[äöüß]|(ung|keit|heit|lich|chen)$", w)) for w in words)
     en = sum(w in _EN_WORDS or bool(re.search(r"^(th|wh)|ing$", w)) for w in words)
     if de > en:
         return "de"

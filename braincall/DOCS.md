@@ -162,8 +162,8 @@ else (other contacts, the `*` rules, also with `admin`) have their own values; 0
 | *Pages read per day* | 50 | 10 |
 
 Over a limit the person gets a fixed sentence without a request to Claude ("Für heute ist das Limit erreicht …"); on
-the phone the call ends after it. The others are not affected. Outbound calls and planned calls count with the
-admins' values. Today's usage per person and channel is in `usage.json`, earlier days in `usage-history.jsonl`.
+the phone the call ends after it. The others are not affected. Outbound calls and planned calls count their tokens
+and web lookups separately (`system`, the admins' web limits per day); they are never cut off by a limit. Today's usage per person and channel is in `usage.json`, earlier days in `usage-history.jsonl`.
 
 ## On/off switch
 

@@ -253,3 +253,45 @@ def test_phone_answers_count_as_messages(cfg):
     s._answer([{"role": "user", "content": "[System: intro]"}], [])  # takes what was said meanwhile
     assert s.meter.usage.totals("contact:c2")["messages"] == 1
     assert s.brain.kw["meter"] is s.meter  # tokens and web count for the caller
+
+
+# ---------------------------------------------------------------- review of #115
+def test_a_new_day_is_archived_once_also_without_a_count(cfg, usage, monkeypatch):
+    usage.meter({"contact": "c1"}, ADMIN, "phone").add(tokens=5)
+    monkeypatch.setattr(limits.Usage, "_today", lambda self: "2099-01-01")
+    limits.Usage(cfg).totals("contact:c1")  # only read: the day changes here
+    limits.Usage(cfg).totals("contact:c1")  # after a restart
+    assert len(usage.history.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_assist_rule_as_on_the_phone(brain):
+    """An entry with "*" in any field is a rule (config.is_rule), in Assist as on the phone."""
+    person = assist.identify(make_cfg(callers=[{"ha_user": "Jan", "number": "*", "access": "admin"}]).callers,
+                             assist.parse({"text": "x", "user_name": "Jan"}))
+    assert person["rule"] is True
+    assert assist.identify(brain.cfg.callers, assist.parse({"text": "x", "user_name": "Jan"}))["rule"] is False
+
+
+def test_assist_level_follows_a_changed_contact(brain):
+    brain.cfg.update(max_messages_per_day=5, max_messages_per_day_others=1)
+    converse(brain, "Wie warm ist es?", "Maryna", message("21 Grad."), cid="ha-1")
+    callers = [dict(c) for c in CALLERS]
+    callers[1]["access"] = "admin"  # made an admin while the conversation runs
+    brain.cfg["callers"] = make_cfg(callers=callers).callers
+    answer, fake, _ = converse(brain, "Und draußen?", "Maryna", message("5 Grad."), cid="ha-1")
+    assert answer == "5 Grad." and len(fake.requests) == 1
+
+
+def test_phone_limit_sentence_in_english_with_language_auto():
+    s = make(FakeBrain())
+    s.language, s.last_text = "auto", "What's the temperature in the kitchen?"
+    s.meter = limits.Usage(s.cfg).meter({"contact": "c2"}, READ, "phone")
+    s.cfg.update(max_messages_per_day_others=1)
+    s.meter.message()
+    with s._answer_lock:
+        s._thinking = True  # the turn has begun: speech now would restart it
+    s.restart.set()
+    assert s._limit_reached([]) is True
+    assert s.speech.synthesized == ["The limit for today has been reached, I can only help again tomorrow. I'll hang "
+                                    "up now. Bye!"]
+    assert s._thinking is False and not s.restart.is_set()
