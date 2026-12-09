@@ -479,8 +479,9 @@ One Markdown file per skill in `skills/` of the Brain Memory store (#111): `/dat
 of its backup, not reachable through Samba or the file editor), `logs/memory/skills/` otherwise, where it can be
 edited by hand (a file that cannot be read is logged and left out). The file name is English, chosen by Claudine
 from what the skill does, whatever language it was taught in (`heating-on.md` for "Heizung an", `lights-on.md` for
-"Увімкни світло"); it stays when the skill is changed. Without one it is made from the name, with a short hash for a
-name without an ASCII form (`skill-1a2b3c4d.md`):
+"Увімкни світло"); it stays when the skill is changed. A new skill without a valid English file name (kebab-case) is
+not stored: Claudine is told to choose one, the person is not asked. The phone system cannot tell a German name in
+kebab-case from an English one, so this rests on the tool description:
 
 ```markdown
 ---
@@ -500,7 +501,9 @@ taught: 2026-12-09T20:30
 `confirm: true` makes Claudine ask before carrying it out. Every file has a version (SHA-256, 12 characters): a change
 names the version it read, so a skill changed meanwhile is not overwritten. At most 48 KB per file. How often a skill
 was used, when last, and whether it was found stale is kept in `skill-stats.json` beside the store, so using a skill
-never changes its file.
+never changes its file. A skill counts as used only once it is carried out: at the first change that succeeds after
+the lookup (a switch of one of its entities; a calendar or shopping list change), once, however many steps it has. A
+lookup followed by a no, or one that only answers a question, counts nothing and is logged as `looked up`.
 
 ## Planned calls with a task
 

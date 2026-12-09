@@ -484,9 +484,11 @@ TOOL_SKILL_EDIT = {
         "properties": {
             "action": {"type": "string", "enum": ["list", "show", "save", "forget"]},
             "name": {"type": "string", "description": "the skill's name, short, in the language it was taught in"},
-            "file": {"type": "string", "description": "save, new skill: its file name, chosen by you from what it "
-                                                      "does, in English, 1-4 words in kebab-case, e.g. heating-on, "
-                                                      "charge-car. Never ask the person and do not read it back"},
+            "file": {"type": "string", "description": "save, new skill (required there): its file name, chosen by "
+                                                      "you from what it does, always in English, also for a skill "
+                                                      "taught in another language, 1-4 words in kebab-case, e.g. "
+                                                      "heating-on, charge-car. Never ask the person and do not read "
+                                                      "it back"},
             "description": {"type": "string", "description": "save: one line on what it does"},
             "aliases": {"type": "array", "items": {"type": "string"},
                         "description": "save: other phrases people use for it, in every language spoken at home"},
@@ -504,6 +506,7 @@ TOOL_SKILL_EDIT = {
 MUTATING = ("ha_control", "ha_create_event", "shopping_edit", "shopping_rhythm", "plan_call", "contact_edit",
             "task_edit", "messages", "skill_edit")
 ASKING = ("plan_call", "contact_edit", "task_edit", "skill_edit")  # read back, stored only after a yes, in code
+SKILL_STEPS = ("ha_control", "ha_create_event", "shopping_edit", "shopping_rhythm")  # changes that carry out a skill
 ADMIN = frozenset({"admin"})
 MAX_FOLLOW_REQUESTS = 12   # requests of one follow-up after a planned call
 MAX_FOLLOW_CHANGES = 40    # changing tool calls of one follow-up (e.g. ingredients added to the shopping list)
@@ -851,10 +854,37 @@ class Brain:
         return system_blocks(prompt, dynamic)
 
     def _run_tool(self, block, tools: list, access, counters: dict | None = None, call: dict | None = None) -> str:
-        """counters: per-call state, e.g. {"bookings": 1} = restricted bookings already made in this call.
+        """counters: per-call state, e.g. {"bookings": 1} = restricted bookings already made in this call,
+        "skills_looked_up": the skills looked up and not carried out yet (#118).
         call: the call this turn belongs to, {"number", "name", "grants"} (grants of a planned call)."""
-        log.debug("Tool %s %s", block.name, block.input)
         counters = {} if counters is None else counters
+        out = self._call_tool(block, tools, access, counters, call)
+        if block.name in SKILL_STEPS and counters.get("skills_looked_up"):
+            self._skill_carried_out(block.name, block.input or {}, out, counters["skills_looked_up"])
+        return out
+
+    def _skill_carried_out(self, name: str, i: dict, out: str, looked_up: dict):
+        """#118: a looked-up skill counts as used once, at the first change after the lookup that succeeded. A
+        switch counts for the skill that names its entity; a change without an entity (calendar, shopping list) for
+        the skill looked up last. A no after the lookup, or a lookup that only answered a question, counts nothing;
+        a looked-up skill no change belongs to stays uncounted."""
+        if self.skills is None or not str(out).startswith(("Done", "Added")):
+            return
+        if name == "ha_control":
+            entity = str(i.get("entity_id") or "").strip().casefold()
+            path = next((p for p, s in reversed(looked_up.items()) if entity and entity in s["entities"]), None)
+        else:
+            path = next(reversed(looked_up))
+        if path is None:
+            return
+        skill = looked_up.pop(path)
+        try:
+            self.skills.used(path, skill["name"])
+        except Exception:  # noqa: BLE001  counting must never break a conversation
+            log.exception("Counting the skill %s failed", skill["name"])
+
+    def _call_tool(self, block, tools: list, access, counters: dict, call: dict | None) -> str:
+        log.debug("Tool %s %s", block.name, block.input)
         i = block.input
         grants = (call or {}).get("grants") or {}
         if block.name not in {t["name"] for t in tools}:
@@ -862,7 +892,8 @@ class Brain:
             return "Not allowed in this call."
         try:
             if block.name == "skill_lookup":
-                return self.skills.lookup(str(i.get("name") or ""), admin="admin" in access)
+                return self.skills.lookup(str(i.get("name") or ""), admin="admin" in access,
+                                          looked_up=counters.setdefault("skills_looked_up", {}))
             if block.name == "ha_search":
                 return self.ha.search(i.get("query", ""))
             if block.name == "ha_list":
