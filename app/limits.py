@@ -74,17 +74,29 @@ def is_admin(access, rule: bool = False) -> bool:
     return "admin" in (access or ()) and not rule
 
 
+# Tokens weighted by their price (#120): a cache read costs 0.1 of the input price (0.05 on Sonnet 5.5, so 0.1 errs
+# on the safe side), a cache write (5 minutes) 1.25; input and output count in full.
+WEIGHTS = (("input_tokens", 1.0), ("output_tokens", 1.0), ("cache_creation_input_tokens", 1.25),
+           ("cache_read_input_tokens", 0.1))
+
+
+def raw_tokens(usage) -> dict:
+    """The token counts of one response (usage of the API) as reported: missing fields and None count 0."""
+    out = {}
+    for name, _ in WEIGHTS:
+        try:
+            out[name] = max(0, int(getattr(usage, name, 0) or 0))
+        except (TypeError, ValueError):
+            out[name] = 0
+    return out
+
+
 def tokens_of(usage) -> int:
-    """Input and output tokens of one response (usage of the API), cache reads and writes included."""
+    """The tokens of one response as they count towards the daily limit: weighted by their price, rounded once."""
     if usage is None:
         return 0
-    total = 0
-    for name in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
-        try:
-            total += int(getattr(usage, name, 0) or 0)
-        except (TypeError, ValueError):
-            pass
-    return total
+    raw = raw_tokens(usage)
+    return round(sum(raw[name] * weight for name, weight in WEIGHTS))
 
 
 def _zero() -> dict:

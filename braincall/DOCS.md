@@ -157,13 +157,16 @@ else (other contacts, the `*` rules, also with `admin`) have their own values; 0
 |---|---|---|
 | *Messages per conversation* (Brain Assist only) | 50 | 20 |
 | *Messages per day* | 300 | 50 |
-| *Tokens per day* (input and output, all tool rounds) | 5,000,000 | 1,000,000 |
+| *Tokens per day* (all tool rounds, weighted by price) | 5,000,000 | 1,000,000 |
 | *Searches per day* | 50 | 10 |
 | *Pages read per day* | 50 | 10 |
 
 Over a limit the person gets a fixed sentence without a request to Claude ("Für heute ist das Limit erreicht …"); on
-the phone the call ends after it. The others are not affected. Outbound calls and planned calls count their tokens
-and web lookups separately (`system`, the admins' web limits per day); they are never cut off by a limit. Today's usage per person and channel is in `usage.json`, earlier days in `usage-history.jsonl`.
+the phone the call ends after it. The others are not affected. Tokens count at their price: input and output in
+full, tokens read from the cache 0.1, tokens written to it 1.25, so a cached conversation is not cut off early.
+Outbound calls and planned calls count their tokens and web lookups separately (`system`, the admins' web limits per
+day); they are never cut off by a limit. Today's usage per person and channel is in `usage.json`, earlier days in
+`usage-history.jsonl`.
 
 ## On/off switch
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.22.4
+
+Fixed: the daily token limit counted cached tokens in full, so people were cut off far too early (#120).
+
+- Since prompt caching (1.22.2) most of a request is read from the cache, at a tenth of the input price, but every
+  cached token counted like a full one. Carrying out a skill (75,622 read, 1,768 written, 14 input, 417 output) counted
+  77,821 tokens, and with 1,000,000 tokens a day everyone but the admins was stopped after about 20 messages
+- Tokens now count at their price: cache reads 0.1, cache writes 1.25, input and output in full, rounded once per
+  response. The skill above counts 10,203. Phone, Brain Assist and planned calls count the same way; responses without
+  cache fields and aborted ones still count. The limits stay as they are
+- The debug line shows the raw counts next to the weighted ones: `Usage Jan: 10,203 tokens in this turn (weighted;
+  raw 75,622 cache read, 1,768 cache written, 14 input, 417 output); today …`
+
 ## 1.22.3
 
 Fixed: two bugs in the skill memory, found in a voice test of 1.22.1 (#118).

@@ -839,7 +839,7 @@ phone and Brain Assist together and starts at midnight. Two levels, each an opti
 |---|---|---|
 | Messages per conversation (Brain Assist only) | `max_messages_per_conversation` 50 | `max_messages_per_conversation_others` 20 |
 | Messages per day | `max_messages_per_day` 300 | `max_messages_per_day_others` 50 |
-| Tokens per day (input and output, all tool rounds) | `max_tokens_per_day` 5,000,000 | `max_tokens_per_day_others` 1,000,000 |
+| Tokens per day (all tool rounds, weighted by price) | `max_tokens_per_day` 5,000,000 | `max_tokens_per_day_others` 1,000,000 |
 | Web searches per day | `web_max_searches_per_day` 50 | `web_max_searches_per_day_others` 10 |
 | Web fetches per day | `web_max_fetches_per_day` 50 | `web_max_fetches_per_day_others` 10 |
 
@@ -853,9 +853,13 @@ phone and Brain Assist together and starts at midnight. Two levels, each an opti
 - Outbound calls, call backs for a task and the evaluation of planned calls count their tokens and web lookups as
   `system`, with the admins' daily web limits. The message and token limits never cut them off: an admin planned
   them, and `outbound_max_calls_per_day` and `task_max_steps` limit them.
+- Tokens count at their price (#120): input and output in full, cache reads 0.1, cache writes 1.25, rounded once
+  per response. So the message limit normally comes first and the token limit is a safety net against outliers.
 - Users and devices without an entry cost nothing (a fixed sentence); unknown callers are not answered.
 - Usage per person and channel: today in `logs/usage.json`, earlier days in `logs/usage-history.jsonl` (one line
-  per day). The debug log shows each answer's tokens and the day so far.
+  per day). The debug log shows each answer's tokens, weighted and raw, and the day so far:
+  `Usage Jan: 10,203 tokens in this turn (weighted; raw 75,622 cache read, 1,768 cache written, 14 input, 417
+  output); today …`.
 
 ## Known limits
 

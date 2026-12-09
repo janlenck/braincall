@@ -151,8 +151,8 @@ configuration:
   max_tokens_per_day:
     name: Tokens per day (admins)
     description: >-
-      Per person, input and output of all tool rounds, phone and Brain Assist together. A safety net against
-      expensive outliers. 0 = no limit.
+      Per person, all tool rounds, phone and Brain Assist together. Weighted by price: input and output in full,
+      tokens read from the cache 0.1, written to it 1.25. A safety net against expensive outliers. 0 = no limit.
   max_tokens_per_day_others:
     name: Tokens per day (everyone else)
     description: As above, per person for every other contact and the “*” rules. 0 = no limit.

@@ -1476,7 +1476,8 @@ class Brain:
     @staticmethod
     def _used(meter) -> dict:
         """What one turn uses, counted for the person's daily limits (meter: limits.Meter)."""
-        return {"searches": 0, "fetches": 0, "tokens": 0, "queries": [], "urls": [], "domains": [], "meter": meter}
+        return {"searches": 0, "fetches": 0, "tokens": 0, "raw": limits_mod.raw_tokens(None), "queries": [],
+                "urls": [], "domains": [], "meter": meter}
 
     @staticmethod
     def _web_used(content: list, used: dict):
@@ -1489,7 +1490,12 @@ class Brain:
 
     @staticmethod
     def _tokens_used(usage, used: dict):
-        """Counts the tokens of one response (also of an aborted one) for the daily limit."""
+        """Counts the tokens of one response (also of an aborted one) for the daily limit, weighted by their price
+        (#120); the raw counts go into the debug line."""
+        if usage is None:
+            return
+        for name, value in limits_mod.raw_tokens(usage).items():
+            used["raw"][name] += value
         n = limits_mod.tokens_of(usage)
         if n:
             used["meter"].add(tokens=n)
@@ -1497,8 +1503,12 @@ class Brain:
 
     def _web_log(self, used: dict, who: str, actions: list | None):
         meter = used["meter"]
-        if used["tokens"]:
-            log.debug("Usage %s: %d tokens in this turn; today %s", who or "caller", used["tokens"], meter.describe())
+        raw = used["raw"]
+        if used["tokens"] or any(raw.values()):
+            log.debug("Usage %s: %s tokens in this turn (weighted; raw %s cache read, %s cache written, %s input, "
+                      "%s output); today %s", who or "caller", f"{used['tokens']:,}",
+                      f"{raw['cache_read_input_tokens']:,}", f"{raw['cache_creation_input_tokens']:,}",
+                      f"{raw['input_tokens']:,}", f"{raw['output_tokens']:,}", meter.describe())
         if not (used["searches"] or used["fetches"]):
             return
         today = meter.usage.totals(meter.key)
