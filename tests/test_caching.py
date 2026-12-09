@@ -71,11 +71,12 @@ def test_tool_order_is_the_same_in_every_turn(brain):
 
 
 # ---------------------------------------------------------------- system prompt
-def test_time_and_web_limits_come_after_the_breakpoint(brain):
+def test_time_and_web_limits_come_after_the_breakpoint(brain, monkeypatch):
+    at(monkeypatch, 9)
     static, dynamic = brain.system_blocks("de", web=True, exhausted=("web_search",), access=parse_access("admin"))
     assert static["cache_control"] == CACHE and "cache_control" not in dynamic
-    assert "Current time:" not in static["text"] and dynamic["text"].endswith(
-        datetime.now(brain_mod.ZoneInfo(brain.cfg.timezone)).strftime("%A, %Y-%m-%d %H:%M"))
+    assert "Current time:" not in static["text"]
+    assert dynamic["text"].endswith("Current time: Wednesday, 2026-12-09 09:05")  # the clock of the test
     assert "daily limit for web_search is used up" in dynamic["text"]
     assert "daily limit" not in static["text"]
     assert "Sag nie Moin." in static["text"]  # extra_prompt: from the configuration, the same in every call
