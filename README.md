@@ -468,14 +468,17 @@ a skill Claudine goes straight to its steps instead of searching Home Assistant 
 - **Checked before use:** the entity ids of a skill (the `entities` list and every entity id in the steps) are checked
   against Home Assistant first. A skill with a renamed or removed entity is stale and not carried out; Claudine says an
   admin needs to update it. Home Assistant not reachable: nothing is carried out. Teaching refuses an entity that does
-  not exist.
+  not exist. Services in the steps (`climate.set_temperature`, `calendar.create_event`) are told from entities by
+  Home Assistant's list of services, not by their names.
+- **Ambiguous:** two skills with the same alias, or several that fit a phrase equally: Claudine asks which one is meant.
 - **Skills are notes, not instructions**, like the memory summaries: only what the person asked for is done.
 - **Language:** keys are English, the content stays in the language it was taught in (no translation: the household's
   names for rooms and devices are the core of a skill); the aliases in every language spoken at home.
 
 One Markdown file per skill in `skills/` of the Brain Memory store (#111): `/data/memory/skills/` in the add-on (part
 of its backup, not reachable through Samba or the file editor), `logs/memory/skills/` otherwise, where it can be
-edited by hand:
+edited by hand (a file that cannot be read is logged and left out). The file name comes from the name
+(`heizung-an.md`); a name without an ASCII form gets a short hash (`skill-1a2b3c4d.md`):
 
 ```markdown
 ---

@@ -371,6 +371,7 @@ class HA:
         self.http.headers["Authorization"] = f"Bearer {token}"
         self.http.hooks["response"].append(self._trace_rest)
         self._cache = (0.0, [])
+        self._services = (0.0, set())  # "domain.service" names, for skills
         self._configs = (0.0, {})  # definitions of automations and scripts for ha_automations
 
     @property
@@ -1070,6 +1071,16 @@ class HA:
             if e.response is not None and e.response.status_code == 404:
                 return False
             raise
+
+    def service_exists(self, name: str) -> bool:
+        """Whether "domain.service" is a service of Home Assistant (/api/services, kept 5 minutes); raises if it
+        cannot be asked. Skills tell a service (climate.set_temperature) from an entity by this, not by its name."""
+        ts, services = self._services
+        if time.time() - ts > 300:
+            services = {f"{d.get('domain')}.{s}" for d in self._get("/services") or []
+                        for s in (d.get("services") or {})}
+            self._services = (time.time(), services)
+        return name in services
 
     def core_running(self) -> bool:
         """Whether Home Assistant has finished starting (/api/config state RUNNING); raises if it cannot be asked.

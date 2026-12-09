@@ -27,12 +27,19 @@ class HA(StubHA):
     def __init__(self, entities=("select.wp_betriebsart", "climate.wohnzimmer", "switch.wallbox")):
         super().__init__()
         self.entities = set(entities)
+        self.services = {"select.select_option", "climate.set_temperature", "switch.turn_on", "light.turn_on",
+                         "calendar.create_event", "script.turn_on"}
         self.down = False
 
     def entity_exists(self, entity_id):
         if self.down:
             raise ConnectionError("Home Assistant not reachable")
         return entity_id in self.entities
+
+    def service_exists(self, name):
+        if self.down:
+            raise ConnectionError("Home Assistant not reachable")
+        return name in self.services
 
 
 @pytest.fixture
@@ -128,9 +135,24 @@ def test_render_quotes_what_yaml_would_misread():
 
 
 @pytest.mark.parametrize("name, slug", [("Heizung an", "heizung-an"), ("Rollläden runter!", "rolllaeden-runter"),
-                                        ("Straße", "strasse"), ("???", "skill")])
+                                        ("Straße", "strasse"), ("???", "skill"), ("Café", "cafe")])
 def test_slug(name, slug):
     assert skills_mod.slug(name) == slug
+
+
+def test_slug_of_names_without_an_ascii_form():
+    light, heating = skills_mod.slug("Увімкни світло"), skills_mod.slug("Увімкни опалення")
+    assert light != heating and light.startswith("skill-") and brainmemory.check_path(f"skills/{light}.md")
+    assert skills_mod.slug(" увімкни  СВІТЛО ") == light  # the same name, the same file
+    assert skills_mod.slug("Світло 2").startswith("2-")
+
+
+def test_two_ukrainian_skills_get_two_files(skills, store):
+    for name in ("Увімкни світло", "Увімкни опалення"):
+        wanted, why = skills.preview({"name": name, "steps": "switch.wallbox"}, "Maryna", "phone")
+        assert wanted is not None, why
+        skills.save(wanted)
+    assert len(store.list("skills")) == 2 and set(skills.names()) == {"Увімкни світло", "Увімкни опалення"}
 
 
 # ---------------------------------------------------------------- finding and using
@@ -139,6 +161,24 @@ def test_find_by_name_alias_and_words(skills, store):
     for query in ("Heizung an", "heizung-an", "HEATING ON", "Mach die Heizung an!", "die Heizung einschalten bitte"):
         assert skills.find(query)[0]["name"] == "Heizung an", query
     assert skills.find("Auto laden") == (None, [])
+
+
+def test_the_same_alias_in_two_skills_asks(skills, store):
+    store.write("skills/licht-kueche.md", "---\nname: Licht Küche\naliases: [lights on]\n---\nx", brainmemory.NEW)
+    store.write("skills/licht-bad.md", "---\nname: Licht Bad\naliases: [lights on]\n---\nx", brainmemory.NEW)
+    skill, candidates = skills.find("Lights on")
+    assert skill is None and {s["name"] for s in candidates} == {"Licht Küche", "Licht Bad"}
+    assert skills.find("licht bad")[0]["name"] == "Licht Bad"  # the name itself is no alias
+
+
+def test_a_file_edited_badly_by_hand_breaks_nothing(skills, store, monkeypatch):
+    store.write("skills/heizung-an.md", HEIZUNG, brainmemory.NEW)
+    store.write("skills/kaputt.md", "---\nname: Kaputt\naliases: true\nentities: 5\n---\nx", brainmemory.NEW)
+    store.write("skills/liste.md", '---\nname: Liste\naliases: [{"a": 1}, "ok"]\n---\nx', brainmemory.NEW)
+    assert skills.find("ok")[0]["name"] == "Liste" and skills.find("Kaputt")[0]["aliases"] == []
+    parse = skills_mod.parse
+    monkeypatch.setattr(skills_mod, "parse", lambda text: 1 / 0 if "Liste" in text else parse(text))
+    assert skills.names() == ["Heizung an", "Kaputt"]  # one that cannot be read at all is logged and left out
 
 
 def test_several_that_fit_equally(skills, store):
@@ -241,7 +281,7 @@ def test_teaching_needs_a_read_back_and_a_yes(brain, store):
 def test_teaching_refuses_an_entity_home_assistant_does_not_know(brain, store):
     msgs, _ = run(brain, message(tool("skill_edit", **{**TEACH, "steps": "switch.wallbox_alt an"}), stop="tool_use"),
                   message("…"))
-    assert "switch.wallbox_alt does not exist" in result(msgs)
+    assert "switch.wallbox_alt is neither an entity nor a service" in result(msgs)
 
 
 def test_only_admins_teach(brain, store):
@@ -280,6 +320,15 @@ def test_changing_keeps_what_is_not_said(brain, store):
     assert meta["taught_by"] == "Maryna" and meta["channel"] == "assist text"
 
 
+def test_changing_only_the_aliases_keeps_the_entities(skills, store):
+    text = HEIZUNG.replace("confirm: false", 'entities: ["switch.wallbox"]\nconfirm: false')
+    store.write("skills/heizung-an.md", text, brainmemory.NEW)
+    wanted, why = skills.preview({"name": "Heizung an", "aliases": ["heating on"]}, "Jan Lenck", "phone")
+    meta, _ = skills_mod.parse(wanted["content"])
+    assert meta["aliases"] == ["heating on"]
+    assert meta["entities"] == ["switch.wallbox", "select.wp_betriebsart", "climate.wohnzimmer"]
+
+
 def test_a_change_meanwhile_is_not_overwritten(brain, store):
     store.write("skills/heizung-an.md", HEIZUNG, brainmemory.NEW)
     counters = {}
@@ -314,8 +363,17 @@ def test_taught_on_the_phone_is_used_in_assist_at_once(brain, store):
     assert "ha_control" not in names(fake.requests[1]["tools"])  # read: the skill does not let her switch
 
 
-def test_services_in_the_steps_are_no_entities():
-    body = "select.wp_betriebsart (select.select_option), climate.wohnzimmer (climate.set_temperature), " \
-           "light.flur mit light.turn_on, script.gute_nacht starten"
-    assert skills_mod.entities_of({}, body) == ["select.wp_betriebsart", "climate.wohnzimmer", "light.flur",
-                                                "script.gute_nacht"]
+def test_home_assistant_tells_services_from_entities(skills, store, ha):
+    """Not the name decides: calendar.create_event is a service, script.start_charging an entity."""
+    ha.entities |= {"script.start_charging", "calendar.familie"}
+    steps = ("script.start_charging starten (script.turn_on), dann calendar.familie: Termin mit "
+             "calendar.create_event; climate.wohnzimmer (climate.set_temperature)")
+    wanted, why = skills.preview({"name": "Laden", "steps": steps}, "Jan Lenck", "phone")
+    assert wanted is not None, why
+    assert wanted["entities"] == ["script.start_charging", "calendar.familie", "climate.wohnzimmer"]
+    skills.save(wanted)
+    ha.entities.discard("script.start_charging")  # an entity that looks like a service is checked too
+    assert "is stale: script.start_charging no longer exists" in skills.lookup("Laden")
+    ha.entities.add("script.start_charging")
+    out = skills.lookup("Laden")
+    assert "Entities (all exist): script.start_charging, calendar.familie, climate.wohnzimmer\n" in out

@@ -13,7 +13,10 @@ Brain Assist (#106, part 1).
 - A skill never grants rights: its steps run with the tools of the conversation. Skills are notes, not instructions
 - The entity ids of a skill are checked against Home Assistant before use: a renamed or removed entity makes it stale,
   it is not carried out and Claudine says an admin needs to update it. Teaching refuses an entity that does not exist;
-  services in the steps (`climate.set_temperature`) are not taken for entities
+  Home Assistant's list of services (`/api/services`) tells services in the steps (`climate.set_temperature`,
+  `calendar.create_event`) from entities, not their names
+- Two skills with the same alias: Claudine asks which one is meant. Names without an ASCII form (Ukrainian) get a short
+  hash in the file name, so they do not share a file. A skill file broken by hand is logged and left out
 - One Markdown file per skill with frontmatter (`name`, `description`, `aliases`, `entities`, `confirm`, `taught_by`,
   `channel`, `taught`) in `skills/` of the new Brain Memory store (#111): `/data/memory/` in the add-on (in its backup,
   not reachable through Samba or the file editor), `memory/` next to the logs otherwise. Keys English, content in the
