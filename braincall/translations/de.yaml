@@ -134,6 +134,30 @@ configuration:
   max_call_minutes:
     name: Längste Gesprächsdauer (min)
     description: Danach verabschiedet sich der Assistent und legt auf; eine Minute vorher kommt er zum Schluss. 0 = keine Grenze.
+  max_messages_per_conversation:
+    name: Nachrichten pro Gespräch (Admins)
+    description: >-
+      Nur Brain Assist (am Telefon begrenzt die Gesprächsdauer). Danach ein fester Satz ohne Anfrage an Claude, ein
+      neues Gespräch geht wieder. 0 = keine Grenze.
+  max_messages_per_conversation_others:
+    name: Nachrichten pro Gespräch (alle anderen)
+    description: Wie oben, für alle anderen Kontakte und die „*“-Regeln. 0 = keine Grenze.
+  max_messages_per_day:
+    name: Nachrichten pro Tag (Admins)
+    description: >-
+      Pro Person, Telefon und Brain Assist zusammen. Darüber ein fester Satz ohne Anfrage an Claude, die anderen
+      sind nicht betroffen. 0 = keine Grenze.
+  max_messages_per_day_others:
+    name: Nachrichten pro Tag (alle anderen)
+    description: Wie oben, pro Person für alle anderen Kontakte und die „*“-Regeln. 0 = keine Grenze.
+  max_tokens_per_day:
+    name: Tokens pro Tag (Admins)
+    description: >-
+      Pro Person, Ein- und Ausgabe aller Tool-Runden, Telefon und Brain Assist zusammen. Schutz gegen teure
+      Ausreißer. 0 = keine Grenze.
+  max_tokens_per_day_others:
+    name: Tokens pro Tag (alle anderen)
+    description: Wie oben, pro Person für alle anderen Kontakte und die „*“-Regeln. 0 = keine Grenze.
   barge_in:
     name: Unterbrechen erlaubt
     description: Anrufer darf dem Assistenten ins Wort fallen.
@@ -219,11 +243,17 @@ configuration:
     name: Gelesene Seiten pro Antwort
     description: 0 = keine Grenze.
   web_max_searches_per_day:
-    name: Suchen pro Tag
-    description: Alle Anrufe zusammen. 0 = keine Grenze.
+    name: Suchen pro Tag (Admins)
+    description: Pro Person, Telefon und Brain Assist zusammen. 0 = keine Grenze.
+  web_max_searches_per_day_others:
+    name: Suchen pro Tag (alle anderen)
+    description: Pro Person für alle anderen Kontakte und die „*“-Regeln. 0 = keine Grenze.
   web_max_fetches_per_day:
-    name: Gelesene Seiten pro Tag
-    description: Alle Anrufe zusammen. 0 = keine Grenze.
+    name: Gelesene Seiten pro Tag (Admins)
+    description: Pro Person, Telefon und Brain Assist zusammen. 0 = keine Grenze.
+  web_max_fetches_per_day_others:
+    name: Gelesene Seiten pro Tag (alle anderen)
+    description: Pro Person für alle anderen Kontakte und die „*“-Regeln. 0 = keine Grenze.
   web_max_content_tokens:
     name: Längste Seite (Tokens)
     description: Längere Seiten werden abgeschnitten. 0 = keine Grenze.

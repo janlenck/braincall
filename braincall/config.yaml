@@ -1,5 +1,5 @@
 name: BrainCall
-version: "1.21.1"
+version: "1.22.0"
 slug: braincall
 description: Voice agent on the FRITZ!Box that can read and control Home Assistant
 url: https://github.com/janlenck/braincall
@@ -68,6 +68,12 @@ options:
   speculative_ms: 300
   silence_timeout: 12
   max_call_minutes: 10
+  max_messages_per_conversation: 50
+  max_messages_per_conversation_others: 20
+  max_messages_per_day: 300
+  max_messages_per_day_others: 50
+  max_tokens_per_day: 5000000
+  max_tokens_per_day_others: 1000000
   barge_in: true
   barge_in_min_ms: 1000
   fillers: true
@@ -119,7 +125,9 @@ options:
   web_max_searches: 3
   web_max_fetches: 2
   web_max_searches_per_day: 50
+  web_max_searches_per_day_others: 10
   web_max_fetches_per_day: 50
+  web_max_fetches_per_day_others: 10
   web_max_content_tokens: 8000
   web_allowed_domains: []
   web_blocked_domains: []
@@ -171,6 +179,12 @@ schema:
   speculative_ms: int
   silence_timeout: int
   max_call_minutes: int(0,240)
+  max_messages_per_conversation: int(0,1000)
+  max_messages_per_conversation_others: int(0,1000)
+  max_messages_per_day: int(0,100000)
+  max_messages_per_day_others: int(0,100000)
+  max_tokens_per_day: int(0,1000000000)
+  max_tokens_per_day_others: int(0,1000000000)
   barge_in: bool
   barge_in_min_ms: int
   fillers: bool
@@ -203,7 +217,9 @@ schema:
   web_max_searches: int(0,20)
   web_max_fetches: int(0,20)
   web_max_searches_per_day: int(0,10000)
+  web_max_searches_per_day_others: int(0,10000)
   web_max_fetches_per_day: int(0,10000)
+  web_max_fetches_per_day_others: int(0,10000)
   web_max_content_tokens: int(0,100000)
   web_allowed_domains:
     - str?

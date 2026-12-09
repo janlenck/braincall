@@ -11,6 +11,7 @@ import anthropic
 import config
 import contacts as contacts_mod
 import inbox as inbox_mod
+import limits as limits_mod
 import tasks as tasks_mod
 import web as web_mod
 
@@ -667,17 +668,19 @@ class Brain:
         owner = (cfg.owner_name or "").strip().split(" ")[0] or "the owner"
         self.tool_busy = {**TOOL_BUSY, "description": TOOL_BUSY["description"].replace("{owner}", owner)}
         self.tool_messages = {**TOOL_MESSAGES, "description": TOOL_MESSAGES["description"].replace("{owner}", owner)}
-        self.web_budget = web_mod.Budget(cfg)
+        self.usage = limits_mod.Usage(cfg)  # per person and day (#106)
+        self.system_meter = self.usage.system()  # outbound calls and the evaluation of tasks
         self.tasks = None  # tasks.TaskStore while planned calls are on (set by main)
         self.contacts = None  # contacts.Contacts (set by main): contact_edit for admins
         self.shopping = None  # shopping.Shopping while the automatic shopping list is on (set by main)
         self.inbox = None  # inbox.Inbox: the calls taken for the owner, messages tool for admins (set by main)
 
-    def tools_for(self, access, web=None, messages=None, limits=None, grants=None) -> list:
+    def tools_for(self, access, web=None, messages=None, limits=None, grants=None, meter=None) -> list:
         """The tools a caller gets: the code decides what is allowed, not the prompt.
         web: the caller's web setting (None = default by access, see web.allowed); messages: the conversation,
         for the web limits of this turn (limits: precomputed web.turn_limits); grants: what the task of a
-        planned call adds for the callee (tasks.build), limited again in _run_tool."""
+        planned call adds for the callee (tasks.build), limited again in _run_tool; meter: whose daily web
+        limits count (limits.Meter, None = outbound calls and tasks)."""
         tools = self._ha_tools_for(access)
         if self.shopping is not None and access & {"admin", "read", "shopping"}:
             tools.append(TOOL_SHOPPING_HISTORY)
@@ -696,7 +699,8 @@ class Brain:
         if self.inbox is not None and "admin" in access:
             tools.append(self.tool_messages)
         if web_mod.allowed(self.cfg, access, web):
-            search, fetch, _ = limits or web_mod.turn_limits(self.cfg, self.web_budget, messages or [])
+            search, fetch, _ = limits or web_mod.turn_limits(self.cfg, (meter or self.system_meter).web_left(),
+                                                             messages or [])
             tools = tools + web_mod.tools(self.cfg, search, fetch)
         return tools
 
@@ -1270,19 +1274,36 @@ class Brain:
         log.debug("Tool %s held back: web content in the conversation, asking the caller first", block.name)
         return web_mod.CONFIRM
 
-    def _web_used(self, content: list, used: dict):
+    @staticmethod
+    def _used(meter) -> dict:
+        """What one turn uses, counted for the person's daily limits (meter: limits.Meter)."""
+        return {"searches": 0, "fetches": 0, "tokens": 0, "queries": [], "urls": [], "domains": [], "meter": meter}
+
+    @staticmethod
+    def _web_used(content: list, used: dict):
         """Counts the searches and fetches of one response (also of an aborted one) for the daily limit."""
         s = web_mod.summary(content)
         if s["searches"] or s["fetches"]:
-            self.web_budget.add(s["searches"], s["fetches"])
-            for k in used:
+            used["meter"].add(searches=s["searches"], fetches=s["fetches"])
+            for k in ("searches", "fetches", "queries", "urls", "domains"):
                 used[k] += s[k]
 
+    @staticmethod
+    def _tokens_used(usage, used: dict):
+        """Counts the tokens of one response (also of an aborted one) for the daily limit."""
+        n = limits_mod.tokens_of(usage)
+        if n:
+            used["meter"].add(tokens=n)
+            used["tokens"] += n
+
     def _web_log(self, used: dict, who: str, actions: list | None):
+        meter = used["meter"]
+        if used["tokens"]:
+            log.debug("Usage %s: %d tokens in this turn; today %s", who or "caller", used["tokens"], meter.describe())
         if not (used["searches"] or used["fetches"]):
             return
-        today = self.web_budget.today()
-        limits = (self.cfg.web_max_searches_per_day or "-", self.cfg.web_max_fetches_per_day or "-")
+        today = meter.usage.totals(meter.key)
+        limits = tuple(meter.limit(option) or "-" for option, _ in limits_mod.WEB_LIMITS)
         log.debug("Web %s: %d searches, %d fetches (today %d/%s searches, %d/%s fetches); domains: %s; queries: %s",
                  who or "caller", used["searches"], used["fetches"], today["searches"], limits[0],
                  today["fetches"], limits[1], ", ".join(dict.fromkeys(used["domains"])) or "-",
@@ -1296,7 +1317,7 @@ class Brain:
              language: str = "de", actions: list | None = None, counters: dict | None = None,
              before_tool=None, after_tool=None, on_token=None, web=None, who: str = "",
              on_server_tool=None, call: dict | None = None, channel: str = "phone",
-             on_tool_result=None) -> bool:
+             on_tool_result=None, meter=None) -> bool:
         """One assistant turn including the tool loop. Returns True = hang up.
         actions collects the changing tool calls and web lookups (for the summary after the call),
         counters keeps per-call state across turns (bookings by callers without admin, pending confirmations).
@@ -1310,19 +1331,23 @@ class Brain:
         channel: "phone", or for Brain Assist "voice" (sentences cleaned for speech, like on the phone) or "text"
         (on_sentence gets every piece of text as it comes, with Markdown). Assist has no line: no hang_up; an admin
         may plan calls there too (call then names the person asking, with "channel").
-        on_tool_result(block, text) runs after each tool call with what Claude gets back."""
+        on_tool_result(block, text) runs after each tool call with what Claude gets back.
+        meter: the person's limits.Meter: tokens, searches and fetches count for them, and their daily web limits
+        apply (None = outbound calls and tasks). Whether a message may be asked at all is checked before the turn
+        (Meter.over)."""
         counters = {} if counters is None else counters
+        meter = meter or self.system_meter
         mailbox = bool((call or {}).get("mailbox"))
         assist = channel in ASSIST_HEAD
         web_ok = web_mod.allowed(self.cfg, access, web) and not mailbox
-        limits = web_mod.turn_limits(self.cfg, self.web_budget, messages) if web_ok else None
+        limits = web_mod.turn_limits(self.cfg, meter.web_left(), messages) if web_ok else None
         tools = [TOOL_HANGUP] if mailbox else self.tools_for(access, web, limits=limits,
-                                                             grants=(call or {}).get("grants"))
+                                                             grants=(call or {}).get("grants"), meter=meter)
         if assist:
             tools = [t for t in tools if t.get("name") != "hang_up"]
         system = self.system(language, web=web_ok, exhausted=limits[2] if limits else (),
                              planning=self.planning(access), channel=channel)
-        used = {"searches": 0, "fetches": 0, "queries": [], "urls": [], "domains": []}
+        used = self._used(meter)
         try:
             return self._loop(messages, on_sentence, should_abort, access, tools, system, actions, counters,
                               before_tool, after_tool, on_token, on_server_tool, used, call,
@@ -1367,14 +1392,17 @@ class Brain:
                 splitter.flush()
                 msg = stream.get_final_message()
                 complete = True
+                self._tokens_used(getattr(msg, "usage", None), used)
                 return msg
             finally:
                 if not complete:
                     try:
-                        content = list(stream.current_message_snapshot.content)
+                        snapshot = stream.current_message_snapshot
+                        content = list(snapshot.content)
                     except Exception:  # noqa: BLE001  nothing received yet
-                        content = []
+                        snapshot, content = None, []
                     self._web_used([b.model_dump(exclude_none=True) for b in content], used)
+                    self._tokens_used(getattr(snapshot, "usage", None), used)
 
     def _loop(self, messages, on_sentence, should_abort, access, tools, system, actions, counters,
               before_tool, after_tool, on_token, on_server_tool, used, call=None, stream=SentenceSplitter,
@@ -1597,7 +1625,7 @@ class Brain:
         tools = [tasks_mod.TOOL_TASK_RESULT] + ([tasks_mod.TOOL_NEXT_CALL] if more else []) + \
             [t for t in self.tools if t["name"] in wanted]
         if "web" in wanted and self.cfg.web_access:
-            search, fetch, _ = web_mod.turn_limits(self.cfg, self.web_budget, [])
+            search, fetch, _ = web_mod.turn_limits(self.cfg, self.system_meter.web_left(), [])
             tools += web_mod.tools(self.cfg, search, fetch)
         return tools
 
@@ -1702,7 +1730,7 @@ class Brain:
                      + ("\n\nThe phone system recognized a mailbox announcement and played your message after "
                         "it: nobody was reached in person, report message_left." if mailbox else "")
                      + "\n\nTranscript of the call:\n" + "\n".join(transcript)}]
-        used = {"searches": 0, "fetches": 0, "queries": [], "urls": [], "domains": []}
+        used = self._used(self.system_meter)
         allowed = {t["name"] for t in tools}
         counters, changes, reminded = {}, 0, False
         stopped = tasks_mod.clean_result({"status": "partial", "summary": "Follow-up stopped: the task was cancelled."})
@@ -1712,6 +1740,7 @@ class Brain:
                     return stopped
                 msg = self.client.messages.create(model=self.cfg.claude_model, max_tokens=2000, system=system,
                                                   tools=tools, messages=messages)
+                self._tokens_used(getattr(msg, "usage", None), used)
                 cut = msg.content[-1] if msg.stop_reason == "max_tokens" and msg.content else None
                 if cut is not None and cut.type not in ("tool_use", "server_tool_use"):
                     cut = None

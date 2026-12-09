@@ -132,6 +132,30 @@ configuration:
   max_call_minutes:
     name: Longest call (min)
     description: After this the assistant says goodbye and hangs up; a minute before, it wraps up. 0 = no limit.
+  max_messages_per_conversation:
+    name: Messages per conversation (admins)
+    description: >-
+      Brain Assist only (on the phone the longest call applies). Then a fixed sentence without a request to Claude;
+      a new conversation works again. 0 = no limit.
+  max_messages_per_conversation_others:
+    name: Messages per conversation (everyone else)
+    description: As above, for every other contact and the “*” rules. 0 = no limit.
+  max_messages_per_day:
+    name: Messages per day (admins)
+    description: >-
+      Per person, phone and Brain Assist together. Over it a fixed sentence without a request to Claude; the others
+      are not affected. 0 = no limit.
+  max_messages_per_day_others:
+    name: Messages per day (everyone else)
+    description: As above, per person for every other contact and the “*” rules. 0 = no limit.
+  max_tokens_per_day:
+    name: Tokens per day (admins)
+    description: >-
+      Per person, input and output of all tool rounds, phone and Brain Assist together. A safety net against
+      expensive outliers. 0 = no limit.
+  max_tokens_per_day_others:
+    name: Tokens per day (everyone else)
+    description: As above, per person for every other contact and the “*” rules. 0 = no limit.
   barge_in:
     name: Allow interrupting
     description: Caller may interrupt the assistant.
@@ -217,11 +241,17 @@ configuration:
     name: Pages read per answer
     description: 0 = no limit.
   web_max_searches_per_day:
-    name: Searches per day
-    description: All calls together. 0 = no limit.
+    name: Searches per day (admins)
+    description: Per person, phone and Brain Assist together. 0 = no limit.
+  web_max_searches_per_day_others:
+    name: Searches per day (everyone else)
+    description: Per person for every other contact and the “*” rules. 0 = no limit.
   web_max_fetches_per_day:
-    name: Pages read per day
-    description: All calls together. 0 = no limit.
+    name: Pages read per day (admins)
+    description: Per person, phone and Brain Assist together. 0 = no limit.
+  web_max_fetches_per_day_others:
+    name: Pages read per day (everyone else)
+    description: Per person for every other contact and the “*” rules. 0 = no limit.
   web_max_content_tokens:
     name: Longest page (tokens)
     description: Longer pages are cut off. 0 = no limit.

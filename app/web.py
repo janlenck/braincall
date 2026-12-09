@@ -1,15 +1,10 @@
-"""Web search and web fetch: Anthropic's server tools, limits per turn and per day, usage log.
+"""Web search and web fetch: Anthropic's server tools, limits per turn (per day: limits.py), usage log.
 
 Search and fetch run at Anthropic inside the request; their blocks (server_tool_use, web_search_tool_result,
 web_fetch_tool_result) come back in the assistant message and stay in the history as they are."""
-import json
 import logging
 import re
-import threading
-from datetime import datetime
-from pathlib import Path
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo
 
 log = logging.getLogger("web")
 
@@ -161,74 +156,15 @@ def summary(content: list) -> dict:
     return out
 
 
-class Budget:
-    """Searches and fetches per day, shared by all calls and kept in <log_dir>/web-usage.json across restarts."""
-
-    def __init__(self, cfg, path=None):
-        self.cfg = cfg
-        self.path = Path(path) if path else Path(cfg.log_dir or ".") / "web-usage.json"
-        self.lock = threading.Lock()
-        self.day = ""
-        self.used = {"searches": 0, "fetches": 0}
-        self._loaded = False
-
-    def _today(self) -> str:
-        return datetime.now(ZoneInfo(self.cfg.timezone or "Europe/Berlin")).strftime("%Y-%m-%d")
-
-    def _sync(self):
-        """Loads the file once and starts a new day at midnight (call with the lock held)."""
-        if not self._loaded:
-            self._loaded = True
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                self.day = str(data.get("day") or "")
-                self.used = {k: int(data.get(k) or 0) for k in ("searches", "fetches")}
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError, TypeError, AttributeError) as e:
-                log.warning("Reading %s failed: %s", self.path, e)
-        today = self._today()
-        if self.day != today:
-            self.day = today
-            self.used = {"searches": 0, "fetches": 0}
-
-    def left(self) -> tuple:
-        """(searches, fetches) still allowed today; None = no daily limit."""
-        with self.lock:
-            self._sync()
-            out = []
-            for kind, key in (("searches", "web_max_searches_per_day"), ("fetches", "web_max_fetches_per_day")):
-                limit = _limit(self.cfg[key])
-                out.append(max(0, limit - self.used[kind]) if limit else None)
-            return tuple(out)
-
-    def add(self, searches: int, fetches: int):
-        if not (searches or fetches):
-            return
-        with self.lock:
-            self._sync()
-            self.used["searches"] += searches
-            self.used["fetches"] += fetches
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                self.path.write_text(json.dumps({"day": self.day, **self.used}), encoding="utf-8")
-            except OSError as e:
-                log.warning("Saving %s failed: %s", self.path, e)
-
-    def today(self) -> dict:
-        with self.lock:
-            self._sync()
-            return dict(self.used)
-
-
-def turn_limits(cfg, budget: Budget, messages: list) -> tuple:
-    """max_uses for this turn: the limit per turn, at most what is left today. A tool already in the conversation
-    is never left out (the API needs it for its blocks); when the day is used up it keeps max_uses 1 and the prompt
-    tells Claude not to use it. Returns (max_search, max_fetch, exhausted names)."""
+def turn_limits(cfg, day_left: tuple, messages: list) -> tuple:
+    """max_uses for this turn: the limit per turn, at most what the person has left today (day_left: (searches,
+    fetches), None = no daily limit; limits.Meter.web_left). A tool already in the conversation is never left out
+    (the API needs it for its blocks); when the day is used up it keeps max_uses 1 and the prompt tells Claude not
+    to use it. Returns (max_search, max_fetch, exhausted names)."""
     per_turn = (_limit(cfg.web_max_searches), _limit(cfg.web_max_fetches))
     in_use = used_tools(messages)
     out, exhausted = [], []
-    for name, turn, left in zip(NAMES, per_turn, budget.left(), strict=True):
+    for name, turn, left in zip(NAMES, per_turn, day_left, strict=True):
         if left is None:
             out.append(turn or None)
             continue

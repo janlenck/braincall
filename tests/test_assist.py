@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 import assist
+import phrases
 import rights
 from brain import Brain
 from config import parse_access
@@ -158,10 +159,28 @@ def test_key_tells_people_and_devices_apart():
 # ---------------------------------------------------------------- language, intro, refusal
 def test_language_entry_then_pipeline_then_setting():
     c = cfg(language="en")
-    assert assist.language(who(user_id="0f3a-uuid-maryna"), req(language="de"), c) == "uk"
-    assert assist.language(who(user_name="Jan"), req(language="de-DE"), c) == "de"
-    assert assist.language(who(user_name="Jan"), req(language="fr"), c) == "en"
-    assert assist.language(None, req(), c) == "en"
+    voice = {"channel": "voice"}
+    assert assist.language(who(user_id="0f3a-uuid-maryna"), req(language="de", **voice), c) == "uk"
+    assert assist.language(who(user_name="Jan"), req(language="de-DE", **voice), c) == "de"
+    assert assist.language(who(user_name="Jan"), req(language="fr", **voice), c) == "en"
+    assert assist.language(None, req(**voice), c) == "en"
+    # in the chat a message that says nothing about its language goes the same way
+    assert assist.language(who(user_name="Jan"), req("ok", language="en"), cfg(language="de")) == "en"
+    assert assist.language(None, req("ok"), c) == "en"
+
+
+def test_language_of_the_message_wins_in_the_chat():
+    """Seen 2026-11-15: German questions in the browser, whose pipeline is English, got English answers (#106)."""
+    c = cfg(language="en")
+    assert assist.language(who(user_name="Jan"), req("Wie warm ist es im Wohnzimmer?", language="en"), c) == "de"
+    assert assist.language(who(user_name="Jan"), req("Heizung an", language="en"), c) == "de"
+    # also over the entry's language: Maryna writing English gets English
+    assert assist.language(who(user_id="0f3a-uuid-maryna"), req("Is the garage door open?"), c) == "en"
+    assert assist.language(who(user_name="Jan"), req("Увімкни світло", language="de"), c) == "uk"
+    # "ok" says nothing: the conversation's language so far
+    assert assist.language(who(user_name="Jan"), req("ok", language="en"), c, previous="de") == "de"
+    # spoken: the pipeline's speech recognition decides, as before
+    assert assist.language(who(user_name="Jan"), req("Heizung an", channel="voice", language="en"), c) == "en"
 
 
 def intro(channel="voice", **kw):
@@ -608,13 +627,15 @@ def test_everyone_else_has_their_own_memory():
 
 
 def test_not_listed_gets_a_fixed_answer_without_claude(brain):
-    events, fake, store = run(brain, {"text": "Mach alle Lichter an", "user_name": "Fremder", "language": "en",
+    events, fake, store = run(brain, {"text": "Turn on all the lights", "user_name": "Fremder", "language": "de",
                                       "conversation_id": "ha-1"})
     assert fake.requests == [] and len(store) == 0
     assert [e["type"] for e in events] == ["start", "text", "end"]
     assert events[0] == {"type": "start", "conversation_id": "ha-1", "access": ""}
-    assert events[1]["text"].startswith("This user or device is not set up for Claudine.")
+    assert events[1]["text"].startswith("This user or device is not set up for Claudine.")  # as it is written
     assert events[2]["continue_conversation"] is False
+    events, _, _ = run(brain, {"text": "Mach alle Lichter an", "user_name": "Fremder", "language": "en"})
+    assert events[1]["text"].startswith("Dieser Benutzer oder dieses Gerät ist für Claudine nicht freigeschaltet.")
 
 
 def test_guest_entry_talks_but_has_no_tools(brain):
@@ -644,3 +665,15 @@ def test_web_follows_the_entries(brain):
     _, fake, _ = run(brain, {"text": "Wann fährt der Zug?", "user_id": "0f3a-uuid-maryna", "device_name": "x",
                              "area_name": "Küche", "channel": "voice"}, message("Das weiß ich nicht."))
     assert not {"web_search", "web_fetch"} & {t["name"] for t in fake.requests[0]["tools"]}
+
+
+@pytest.mark.parametrize("text, lang", [
+    ("Heizung an", "de"), ("Licht an", "de"), ("Wie warm ist es hier?", "de"), ("Rollläden runter", "de"),
+    ("ja", "de"), ("Turn on the lights", "en"), ("lights off", "en"), ("Is the garage door open?", "en"),
+    ("Увімкни світло", "uk"), ("ok", ""), ("21", ""), ("Bonjour, comment ça va", ""),
+    ("Schedule a call with Walter", "en"), ("Schalte das Licht aus", "de"), ("Schlafzimmer warm?", "de"),
+    ("Включи свет", ""), ("Как дела?", ""),  # Russian or Ukrainian: no letter only Ukrainian has
+    ("Выключи свет в ванной, пожалуйста", ""),  # Russian: no Ukrainian phrases for it
+])
+def test_language_of_a_written_message(text, lang):
+    assert phrases.detect(text) == lang

@@ -85,7 +85,8 @@ last three Assist conversations are given to the assistant the next time, so nob
 
 Logs (`braincall.log`), call notes of unknown callers (`call-notes.txt`), the caller memory (`calls.jsonl`), your
 messages (`inbox.json`), the
-shopping history (`shopping-history.jsonl`) and the web usage of the day (`web-usage.json`) are in the add-on's own folder
+shopping history (`shopping-history.jsonl`) and the usage per person (`usage.json`, earlier days in
+`usage-history.jsonl`) are in the add-on's own folder
 `/app_configs/98055a04_braincall` (Samba, File editor). It is part of the add-on's backup.
 
 ## Web search
@@ -96,8 +97,8 @@ and page reading run at Anthropic (`web_search`, `web_fetch`); a search costs ab
 
 - Callers with access `admin` or `read` get it; *web* per caller switches it on or off. Unknown callers (`*`) and
   guests never.
-- Limits per answer (*Searches per answer* 3, *Pages read per answer* 2) and per day for all calls together
-  (*Searches per day*, *Pages read per day*, 50 each, counted in `web-usage.json`); 0 = no limit.
+- Limits per answer (*Searches per answer* 3, *Pages read per answer* 2) and per person and day (*Searches per
+  day*, *Pages read per day*: admins 50 each, everyone else 10 each), see *Limits per person*; 0 = no limit.
 - *Only these sites* / *Never these sites* restrict the sites; *Location* and *Country* give local results.
 - On the phone the assistant says "Ich suche das kurz raus." before the first search and reads out no URLs.
 - Web pages are only data: after a search, switching, bookings and list changes wait until the caller has said
@@ -145,6 +146,24 @@ answering, outgoing calls as soon as the callee said "Hallo?".
 
 What the caller says while the answer is being prepared is answered together with the rest. The log shows a timing
 line per turn and a summary per call (median/max per step) to compare settings.
+
+## Limits per person
+
+So that one person cannot use up the budget of everyone else, every limit counts per person (the contact with all
+its numbers and its Home Assistant user), phone and Brain Assist together, per day from midnight. Admins and everyone
+else (other contacts, the `*` rules, also with `admin`) have their own values; 0 = no limit.
+
+| Limit | Admins | Everyone else |
+|---|---|---|
+| *Messages per conversation* (Brain Assist only) | 50 | 20 |
+| *Messages per day* | 300 | 50 |
+| *Tokens per day* (input and output, all tool rounds) | 5,000,000 | 1,000,000 |
+| *Searches per day* | 50 | 10 |
+| *Pages read per day* | 50 | 10 |
+
+Over a limit the person gets a fixed sentence without a request to Claude ("Für heute ist das Limit erreicht …"); on
+the phone the call ends after it. The others are not affected. Outbound calls and planned calls count their tokens
+and web lookups separately (`system`, the admins' web limits per day); they are never cut off by a limit. Today's usage per person and channel is in `usage.json`, earlier days in `usage-history.jsonl`.
 
 ## On/off switch
 
@@ -242,7 +261,8 @@ numbers:
 An entry without number is never called and matches no phone call. With *Memory per person* on, phone and Assist share
 what they remember of a person. Assist has no line: nothing is hung up there. An `admin` may plan calls there like on
 the phone (see below). Spoken answers are short and without Markdown,
-written ones may use lists and tables.
+written ones may use lists and tables. In the chat the answer comes in the language the question is written in,
+whatever the language of the Assist pipeline; a short "ok" keeps the language of the conversation.
 
 ## Planned calls with a task
 

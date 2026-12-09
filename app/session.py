@@ -11,6 +11,7 @@ from pyVoIP.VoIP import CallState
 
 from audio import FRAME, RATE, encode_g711, rms, u8_to_s16
 from brain import HUNG_UP, MUTATING
+import limits
 import phrases as ph
 import rights
 import rtpfix
@@ -133,6 +134,7 @@ class CallSession:
         self.actions: list[str] = []  # changing tool calls, for the summary
         self.counters: dict[str, int] = {}  # per-call limits, e.g. bookings by callers without admin
         self.call_info: dict = {}  # number and name of the caller, grants of a planned call (Brain.turn call=)
+        self.meter = None  # limits.Meter of the caller (#106), set by main for incoming calls; None = no limits
         self.caller_turns = 0
         self.started_at = time.monotonic()  # start of the conversation, for max_call_minutes (set again in run)
         self.limit_reached = False          # max_call_minutes ended the call (#22)
@@ -684,7 +686,7 @@ class CallSession:
                                    counters=self.counters, before_tool=self._before_tool,
                                    after_tool=self._after_tool, on_token=self._on_token, web=self.web,
                                    who=f"{self.caller_label} (phone)", on_server_tool=self._server_tool,
-                                   call=self.call_info)
+                                   call=self.call_info, meter=self.meter)
             if spec is not None:
                 self._await_confirm(spec)
             self.wait_spoken()
@@ -825,6 +827,8 @@ class CallSession:
             self._turn_heard = heard
             if spec is None:
                 self._note_heard(heard)
+            if self._limit_reached(heard):
+                return True
             timer = self.timing.start(max(u.ended_at for u in heard)) if heard else None
             if timer is not None:
                 timer.mark("detected", max(u.detected_at for u in heard))
@@ -849,6 +853,8 @@ class CallSession:
                 log.info("%s spoke while the answer was being prepared: answering everything together",
                          self.caller_label)
                 continue
+            if heard and self.meter is not None:
+                self.meter.message()  # counted once the answer stands (not a dropped or restarted one)
             if hang is True and self._turn_cut and self.alive():
                 # the goodbye was interrupted (barge-in): the callee has something more to say (#87)
                 log.info("%s interrupts the goodbye: not hanging up", self.caller_label)
@@ -859,6 +865,27 @@ class CallSession:
                 self._spoke, self._turns_spoke = True, self.caller_turns
                 self._said_and_left = bool(hang)
             return hang
+
+    def _limit_reached(self, heard) -> bool:
+        """Before a turn: if the caller is over a daily limit (#106), a fixed sentence instead of a request to
+        Claude, then the call ends. True = hang up."""
+        reason = self.meter.over() if self.meter is not None else ""
+        if not reason:
+            return False
+        self._note_heard(heard)  # a speculative start too: the call ends either way
+        log.warning("%s: daily limit reached (today %s): fixed answer without Claude, hanging up", self.caller_label,
+                    self.meter.describe())
+        lang = ph.lang_of(self.language, self.last_text) or ph.detect(self.last_text) or "de"
+        text = limits.sentence(reason, lang, phone=True)
+        self.transcript.append(f"[Daily limit of {self.caller_label} reached: the phone system said “{text}” "
+                               "and hung up]")
+        with self._answer_lock:  # like _end_at_limit: more speech must not drop the sentence (restart)
+            self._thinking = False
+            self.restart.clear()
+        self.interrupt.clear()
+        self.say(text)
+        self.wait_spoken()
+        return True
 
     @staticmethod
     def _not_hung_up(messages):

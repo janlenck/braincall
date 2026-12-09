@@ -47,6 +47,14 @@ DEFAULTS = {
     "speculative_ms": 300,     # STT and Claude start after this pause, spoken only after end_silence_ms; 0 = off
     "silence_timeout": 12,
     "max_call_minutes": 10,    # a call ends after this long (a minute before, Claude is told to wrap up); 0 = no limit
+    # limits per person (#106): the name for admins, _others for everyone else (other contacts, "*" rules);
+    # a day counts phone and Brain Assist together; over a limit a fixed sentence, no request to Claude; 0 = no limit
+    "max_messages_per_conversation": 50,         # Brain Assist only (on the phone max_call_minutes)
+    "max_messages_per_conversation_others": 20,
+    "max_messages_per_day": 300,
+    "max_messages_per_day_others": 50,
+    "max_tokens_per_day": 5000000,               # input and output, all tool rounds
+    "max_tokens_per_day_others": 1000000,
     "barge_in": True,
     "barge_in_min_ms": 1000,   # how long the caller must speak before the assistant lets itself be interrupted
     # fillers and status phrases (cached audio in <log_dir>/cache, like the greetings)
@@ -104,8 +112,10 @@ DEFAULTS = {
     "web_access": False,
     "web_max_searches": 3,           # per turn (one answer); 0 = no limit
     "web_max_fetches": 2,            # per turn; 0 = no limit
-    "web_max_searches_per_day": 50,  # all calls together; 0 = no limit
+    "web_max_searches_per_day": 50,  # per admin and day, phone and Brain Assist together (#106); 0 = no limit
+    "web_max_searches_per_day_others": 10,  # per person and day for everyone else (other contacts, "*" rules)
     "web_max_fetches_per_day": 50,
+    "web_max_fetches_per_day_others": 10,
     "web_max_content_tokens": 8000,  # longest page text taken in, in tokens; 0 = no limit
     "web_allowed_domains": [],       # only these sites (e.g. ["bahn.de"]); or:
     "web_blocked_domains": [],       # never these sites
