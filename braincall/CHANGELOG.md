@@ -10,9 +10,11 @@ Fixed: two bugs in the skill memory, found in a voice test of 1.22.1 (#118).
   existing skill keeps its file. `file` is described as required for a new skill in `skill_edit`
 - A skill counts as used only once it is carried out. Before, `skill_lookup` already raised `uses`, set `last_used`
   and logged `used`, also when the person then said no to `confirm: true` or only asked about the skill. Now the
-  lookup is remembered in the conversation and logged as `looked up`; the first change after it that succeeds
-  (`ha_control` on one of its entities, or a calendar or shopping list change) counts it once, however many steps
-  follow. Looked up again later in the conversation and carried out again, it counts again
+  lookup is remembered in the conversation and logged as `looked up`; the first change after it that succeeds and
+  belongs to the skill (`ha_control` on one of its entities, an appointment when it names a calendar, a shopping list
+  change when it names the shopping list) counts it once, however many steps follow. A change that belongs to no
+  looked-up skill counts nothing, and further steps never count an older lookup of a skill with the same devices.
+  Looked up again later in the conversation and carried out again, it counts again
 
 ## 1.22.2
 

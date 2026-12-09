@@ -506,7 +506,7 @@ TOOL_SKILL_EDIT = {
 MUTATING = ("ha_control", "ha_create_event", "shopping_edit", "shopping_rhythm", "plan_call", "contact_edit",
             "task_edit", "messages", "skill_edit")
 ASKING = ("plan_call", "contact_edit", "task_edit", "skill_edit")  # read back, stored only after a yes, in code
-SKILL_STEPS = ("ha_control", "ha_create_event", "shopping_edit", "shopping_rhythm")  # changes that carry out a skill
+SKILL_STEPS = ("ha_control", "ha_create_event", "shopping_edit")  # changes that carry out a skill
 ADMIN = frozenset({"admin"})
 MAX_FOLLOW_REQUESTS = 12   # requests of one follow-up after a planned call
 MAX_FOLLOW_CHANGES = 40    # changing tool calls of one follow-up (e.g. ingredients added to the shopping list)
@@ -855,7 +855,7 @@ class Brain:
 
     def _run_tool(self, block, tools: list, access, counters: dict | None = None, call: dict | None = None) -> str:
         """counters: per-call state, e.g. {"bookings": 1} = restricted bookings already made in this call,
-        "skills_looked_up": the skills looked up and not carried out yet (#118).
+        "skills_looked_up": the skills looked up in this conversation, and whether counted since (#118).
         call: the call this turn belongs to, {"number", "name", "grants"} (grants of a planned call)."""
         counters = {} if counters is None else counters
         out = self._call_tool(block, tools, access, counters, call)
@@ -864,24 +864,32 @@ class Brain:
         return out
 
     def _skill_carried_out(self, name: str, i: dict, out: str, looked_up: dict):
-        """#118: a looked-up skill counts as used once, at the first change after the lookup that succeeded. A
-        switch counts for the skill that names its entity; a change without an entity (calendar, shopping list) for
-        the skill looked up last. A no after the lookup, or a lookup that only answered a question, counts nothing;
-        a looked-up skill no change belongs to stays uncounted."""
+        """#118: a looked-up skill counts as used once, at the first change after the lookup that succeeded and
+        belongs to it: a switch of one of its entities, an appointment when it names a calendar, a shopping list
+        change when it names the shopping list. The skill looked up last that the change belongs to decides; once
+        counted, it stays in looked_up (counted) until it is looked up again, so that its further steps count
+        neither again nor for an older lookup of a skill with the same entities. A no after the lookup, a lookup
+        that only answered a question, or a change that belongs to no looked-up skill counts nothing."""
         if self.skills is None or not str(out).startswith(("Done", "Added")):
             return
         if name == "ha_control":
             entity = str(i.get("entity_id") or "").strip().casefold()
-            path = next((p for p, s in reversed(looked_up.items()) if entity and entity in s["entities"]), None)
-        else:
-            path = next(reversed(looked_up))
-        if path is None:
+            belongs = (lambda ids: entity in ids) if entity else (lambda ids: False)
+        elif name == "ha_create_event":
+            calendar = str(i.get("calendar") or "").strip().casefold()
+            belongs = ((lambda ids: calendar in ids) if calendar.startswith("calendar.")
+                       else (lambda ids: any(e.startswith("calendar.") for e in ids)))
+        else:  # shopping_edit: the one shopping list
+            shopping = str(self.cfg.shopping_list or "").strip().casefold()
+            belongs = (lambda ids: shopping in ids) if shopping else (lambda ids: False)
+        path = next((p for p, s in reversed(looked_up.items()) if belongs(s["entities"])), None)
+        if path is None or looked_up[path].get("counted"):
             return
-        skill = looked_up.pop(path)
+        looked_up[path]["counted"] = True
         try:
-            self.skills.used(path, skill["name"])
+            self.skills.used(path, looked_up[path]["name"])
         except Exception:  # noqa: BLE001  counting must never break a conversation
-            log.exception("Counting the skill %s failed", skill["name"])
+            log.exception("Counting the skill %s failed", looked_up[path]["name"])
 
     def _call_tool(self, block, tools: list, access, counters: dict, call: dict | None) -> str:
         log.debug("Tool %s %s", block.name, block.input)

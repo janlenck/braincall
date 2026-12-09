@@ -502,7 +502,8 @@ taught: 2026-12-09T20:30
 names the version it read, so a skill changed meanwhile is not overwritten. At most 48 KB per file. How often a skill
 was used, when last, and whether it was found stale is kept in `skill-stats.json` beside the store, so using a skill
 never changes its file. A skill counts as used only once it is carried out: at the first change that succeeds after
-the lookup (a switch of one of its entities; a calendar or shopping list change), once, however many steps it has. A
+the lookup that belongs to it (a switch of one of its entities; an appointment or shopping list change when it names
+the calendar or the shopping list), once, however many steps it has. A
 lookup followed by a no, or one that only answers a question, counts nothing and is logged as `looked up`.
 
 ## Planned calls with a task

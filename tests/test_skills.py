@@ -38,6 +38,14 @@ class HA(StubHA):
         self.switched.append((entity_id, service))
         return "Done. New state: on"
 
+    def shopping_edit(self, action, item):
+        self.switched.append(("todo.shopping_list", f"{action} {item}"))
+        return "Done. Milch"
+
+    def create_event(self, calendar, title, *args, **kwargs):
+        self.switched.append((calendar or "calendar.familie", title))
+        return f"Added to Familie: {title}."
+
     def entity_exists(self, entity_id):
         if self.down:
             raise ConnectionError("Home Assistant not reachable")
@@ -234,7 +242,8 @@ def test_lookup_checks_the_entities_and_counts_nothing(skills, store, caplog):
     assert skills.stats("skills/heizung-an.md") == {}  # looked up is not used (#118)
     assert "Skill Heizung an looked up" in caplog.text and "used" not in caplog.text
     assert looked_up == {"skills/heizung-an.md": {"name": "Heizung an",
-                                                  "entities": ["select.wp_betriebsart", "climate.wohnzimmer"]}}
+                                                  "entities": ["select.wp_betriebsart", "climate.wohnzimmer"],
+                                                  "counted": False}}
     skills.used("skills/heizung-an.md", "Heizung an")
     stats = skills.stats("skills/heizung-an.md")
     assert stats["uses"] == 1 and stats["last_used"]
@@ -476,3 +485,39 @@ def test_a_failed_or_unrelated_change_counts_nothing(brain, store):
     _, counters = lookup_then(brain, store, ("Ja.", steps))
     assert brain.skills.stats("skills/hot-water.md") == {}  # an error, and an entity the skill does not name
     assert "skills/hot-water.md" in counters["skills_looked_up"]
+
+
+def test_a_change_that_belongs_to_no_looked_up_skill_counts_nothing(brain, store, ha):
+    """Asked what the hot water skill does, later "add milk": the shopping list is no part of it (Copilot on #119)."""
+    steps = [message(tool("shopping_edit", "t2", action="add", item="Milch"), stop="tool_use"),
+             message(tool("ha_create_event", "t3", title="Zahnarzt", start="2026-12-10T10:00"), stop="tool_use"),
+             message("Erledigt.")]
+    lookup_then(brain, store, ("Was macht der? Und schreib Milch auf.", steps))
+    assert brain.skills.stats("skills/hot-water.md") == {}
+    ha.entities |= {"todo.shopping_list", "calendar.familie"}
+    store.write("skills/weekly-shopping.md", "---\nname: Wocheneinkauf\n---\nMilch auf todo.shopping_list",
+                brainmemory.NEW)
+    store.write("skills/dentist.md", "---\nname: Zahnarzt\n---\nTermin in calendar.familie", brainmemory.NEW)
+    for skill, step in (("Wocheneinkauf", steps[0]), ("Zahnarzt", steps[1])):
+        run(brain, message(tool("skill_lookup", name=skill), stop="tool_use"), step, message("Ok."),
+            messages=[{"role": "user", "content": skill}])
+    assert brain.skills.stats("skills/weekly-shopping.md")["uses"] == 1
+    assert brain.skills.stats("skills/dentist.md")["uses"] == 1
+
+
+def test_later_steps_do_not_count_an_older_lookup_with_the_same_entities(brain, store):
+    """Heizung an looked up and declined, then Warmwasser an carried out on the same devices: only Warmwasser counts
+    (Copilot on #119)."""
+    store.write("skills/heizung-an.md", HEIZUNG.replace("climate.wohnzimmer", "switch.wallbox"), brainmemory.NEW)
+    counters = {}
+    msgs, _ = run(brain, message(tool("skill_lookup", name="Heizung an"), stop="tool_use"), message("Soll ich?"),
+                  messages=[{"role": "user", "content": "Heizung an"}], counters=counters)
+    msgs.append({"role": "user", "content": "Nein."})
+    run(brain, message("Gut."), messages=msgs, counters=counters)
+    steps = [message(tool("ha_control", "t2", entity_id="select.wp_betriebsart", service="select_option",
+                          data={"option": "Warmwasser"}), stop="tool_use"),
+             message(tool("ha_control", "t3", entity_id="switch.wallbox", service="turn_on"), stop="tool_use"),
+             message("Erledigt.")]
+    lookup_then(brain, store, ("Ja.", steps), counters=counters)
+    assert brain.skills.stats("skills/hot-water.md")["uses"] == 1
+    assert brain.skills.stats("skills/heizung-an.md") == {}
