@@ -264,6 +264,22 @@ the phone (see below). Spoken answers are short and without Markdown,
 written ones may use lists and tables. In the chat the answer comes in the language the question is written in,
 whatever the language of the Assist pipeline; a short "ok" keeps the language of the conversation.
 
+## Skills
+
+An administrator can teach the assistant how things are done in this home, and everyone can use it at once, on the
+phone and in Brain Assist: "Merk dir: Heizung an heißt Wärmepumpe auf Heizen und Wohnzimmer auf 21 Grad." The
+assistant reads the skill back and stores it after a yes. "Welche Skills kennst du?", "Vergiss den Skill Auto laden".
+
+- Only administrators teach, change and forget skills. Everyone with access to the house may use them, but a skill
+  never grants rights: someone with only *calendar* cannot switch the heating through it.
+- With a skill the assistant goes straight to its steps instead of searching Home Assistant.
+- Before a skill is used its entities are checked: one that was renamed or removed stops the skill, and the assistant
+  says an administrator needs to update it.
+- The skill stays in the language it was taught in; other phrases for it (also in other languages) are stored with it.
+
+The skills are Markdown files in the add-on's own `/data/memory/skills/` (part of its backup, not reachable through
+Samba or the file editor).
+
 ## Planned calls with a task
 
 With *Planned calls* on, a caller with access `admin` can say e.g. "Ruf im Restaurant Seeblick an und reservier einen

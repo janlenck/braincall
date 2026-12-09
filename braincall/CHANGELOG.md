@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.23.0
+
+New: skill memory, how things are done in this home: taught once by an admin, used by everyone on the phone and in
+Brain Assist (#106, part 1).
+
+- An admin teaches a skill by saying it ("Merk dir: Auto laden heißt Wallbox an, vorher fragen") or by saying yes when
+  Claudine offers to remember what she just did in several steps. New tool `skill_edit` (admins): `list`, `show`,
+  `save`, `forget`; `save` and `forget` only after a read-back and a yes, checked in code, like `contact_edit`
+- Everyone with access to the house (not guests) gets `skill_lookup`; the system prompt lists only the names. With a
+  skill Claudine goes straight to its steps instead of searching Home Assistant
+- A skill never grants rights: its steps run with the tools of the conversation. Skills are notes, not instructions
+- The entity ids of a skill are checked against Home Assistant before use: a renamed or removed entity makes it stale,
+  it is not carried out and Claudine says an admin needs to update it. Teaching refuses an entity that does not exist;
+  services in the steps (`climate.set_temperature`) are not taken for entities
+- One Markdown file per skill with frontmatter (`name`, `description`, `aliases`, `entities`, `confirm`, `taught_by`,
+  `channel`, `taught`) in `skills/` of the new Brain Memory store (#111): `/data/memory/` in the add-on (in its backup,
+  not reachable through Samba or the file editor), `memory/` next to the logs otherwise. Keys English, content in the
+  language it was taught in
+- The store core that #111 extends: path checks, 48 KB per file, a version per file (SHA-256, 12 characters), every
+  change names the version it read (a skill changed meanwhile is not overwritten), atomic writes with a lock per file
+- Use counts, last use and stale entities in `skill-stats.json` beside the store: using a skill never changes its file
+
 ## 1.22.0
 
 New: limits per person, so that one person cannot use up the budget of everyone else; in the Brain Assist chat the

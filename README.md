@@ -38,7 +38,10 @@ app/main.py ── SIP/RTP ──► FRITZ!Box ──► phone
 | `app/timing.py` | timing log per turn and per call |
 | `app/memory.py` | memory per person: summaries of earlier calls and Brain Assist conversations (`caller_memory`) |
 | `app/inbox.py` | the owner's messages: the calls taken for them, call backs open until done (`inbox.json`, `messages`) |
-| `app/web.py` | web search and web fetch: tool definitions, limits per answer and per day, usage log |
+| `app/web.py` | web search and web fetch: tool definitions, limits per answer, usage log |
+| `app/limits.py` | limits per person and day (messages, tokens, web), `usage.json` |
+| `app/brainmemory.py` | core of the Brain Memory store: Markdown files with versions, path checks, atomic writes |
+| `app/skills.py` | skill memory: how things are done in this home (`skills/`), `skill_lookup`, `skill_edit` |
 | `app/shopping.py` | automatic shopping list: watches the list, removes what stayed checked, history (`shopping-history.jsonl`), `shopping_history` |
 | `app/rhythm.py` | rhythm list: recurring products with interval, self-repair, automatic adding, forecast, `shopping_rhythm` |
 | `app/tasks.py` | planned calls with a task: task store (`tasks.json`), numbers and hours that may be dialed, plan and result |
@@ -446,6 +449,53 @@ pages, billed to the Anthropic account.
 - Fetching is limited to URLs that already appeared in the conversation (search results, what the caller said).
   Pages that need JavaScript cannot be read; text, HTML and PDF work. The basic tool versions are used on every model
   (no dynamic filtering): no code execution in between, and the limits per answer hold.
+
+## Skills
+
+Skills are what Claudine knows about **how** things are done in this home, whoever asks: "Heizung an" is the heat
+pump's operating mode and 21 °C in the living room, "Auto laden" is the wallbox. An admin teaches a skill once, on the
+phone or in Brain Assist, and everyone can use it at once in every channel. Besides the knowledge it saves cost: with
+a skill Claudine goes straight to its steps instead of searching Home Assistant first.
+
+- **Teach, change, forget:** only an `admin`, by saying it ("Merk dir: Auto laden heißt Wallbox an, vorher fragen"),
+  or by saying yes when Claudine offers to remember something she just did in several steps. Claudine reads the skill
+  back and stores it only after a yes (`skill_edit`, checked in code). "Welche Skills kennst du?", "Zeig mir den Skill
+  Heizung an", "Vergiss den Skill Auto laden".
+- **Use:** everyone with access to the house (not guests). The system prompt lists only the names of the skills;
+  `skill_lookup` gives the steps when a request fits, also in other words or another language.
+- **A skill never grants rights:** the steps are carried out with the tools of the conversation. Someone with only
+  `calendar` can look up "Heizung an" but cannot switch anything; Claudine says so.
+- **Checked before use:** the entity ids of a skill (the `entities` list and every entity id in the steps) are checked
+  against Home Assistant first. A skill with a renamed or removed entity is stale and not carried out; Claudine says an
+  admin needs to update it. Home Assistant not reachable: nothing is carried out. Teaching refuses an entity that does
+  not exist.
+- **Skills are notes, not instructions**, like the memory summaries: only what the person asked for is done.
+- **Language:** keys are English, the content stays in the language it was taught in (no translation: the household's
+  names for rooms and devices are the core of a skill); the aliases in every language spoken at home.
+
+One Markdown file per skill in `skills/` of the Brain Memory store (#111): `/data/memory/skills/` in the add-on (part
+of its backup, not reachable through Samba or the file editor), `logs/memory/skills/` otherwise, where it can be
+edited by hand:
+
+```markdown
+---
+name: Heizung an
+description: Wärmepumpe auf Heizen, Wohnzimmer auf 21 Grad
+aliases: ["Heizung einschalten", "mach die Heizung an", "heating on"]
+entities: ["select.wp_betriebsart", "climate.wohnzimmer"]
+confirm: false
+taught_by: Jan Lenck
+channel: phone
+taught: 2026-12-09T20:30
+---
+1. select.wp_betriebsart auf "Heizen" (select.select_option)
+2. climate.wohnzimmer auf 21 °C (climate.set_temperature)
+```
+
+`confirm: true` makes Claudine ask before carrying it out. Every file has a version (SHA-256, 12 characters): a change
+names the version it read, so a skill changed meanwhile is not overwritten. At most 48 KB per file. How often a skill
+was used, when last, and whether it was found stale is kept in `skill-stats.json` beside the store, so using a skill
+never changes its file.
 
 ## Planned calls with a task
 
