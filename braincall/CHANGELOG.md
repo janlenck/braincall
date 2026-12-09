@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.23.0
+## 1.22.1
 
 New: skill memory, how things are done in this home: taught once by an admin, used by everyone on the phone and in
 Brain Assist (#106, part 1).
