@@ -15,8 +15,9 @@ Brain Assist (#106, part 1).
   it is not carried out and Claudine says an admin needs to update it. Teaching refuses an entity that does not exist;
   Home Assistant's list of services (`/api/services`) tells services in the steps (`climate.set_temperature`,
   `calendar.create_event`) from entities, not their names
-- Two skills with the same alias: Claudine asks which one is meant. Names without an ASCII form (Ukrainian) get a short
-  hash in the file name, so they do not share a file. A skill file broken by hand is logged and left out
+- File names are English, chosen by Claudine from what the skill does (`heating-on.md`, also for a skill taught in
+  Ukrainian); without one, made from the name, with a short hash for a name without an ASCII form
+- Two skills with the same alias: Claudine asks which one is meant. A skill file broken by hand is logged and left out
 - One Markdown file per skill with frontmatter (`name`, `description`, `aliases`, `entities`, `confirm`, `taught_by`,
   `channel`, `taught`) in `skills/` of the new Brain Memory store (#111): `/data/memory/` in the add-on (in its backup,
   not reachable through Samba or the file editor), `memory/` next to the logs otherwise. Keys English, content in the

@@ -488,6 +488,9 @@ TOOL_SKILL_EDIT = {
         "properties": {
             "action": {"type": "string", "enum": ["list", "show", "save", "forget"]},
             "name": {"type": "string", "description": "the skill's name, short, in the language it was taught in"},
+            "file": {"type": "string", "description": "save, new skill: its file name, chosen by you from what it "
+                                                      "does, in English, 1-4 words in kebab-case, e.g. heating-on, "
+                                                      "charge-car. Never ask the person and do not read it back"},
             "description": {"type": "string", "description": "save: one line on what it does"},
             "aliases": {"type": "array", "items": {"type": "string"},
                         "description": "save: other phrases people use for it, in every language spoken at home"},

@@ -1,6 +1,7 @@
 """Skill memory (#106, part 1): how things are done in this home, taught by an admin, used by everyone.
 
-A skill is a Markdown file in skills/ of the Brain Memory store (brainmemory.Store), with frontmatter:
+A skill is a Markdown file in skills/ of the Brain Memory store (brainmemory.Store). Its file name is English, chosen
+by Claude from what the skill does (skills/heating-on.md), whatever language it was taught in; with frontmatter:
 
     ---
     name: Heizung an
@@ -42,6 +43,7 @@ log = logging.getLogger("skills")
 
 FOLDER = "skills"
 MAX_NAME = 80
+FILE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")  # the English file name Claude chooses for a new skill
 MAX_LISTED = 60   # names in the system prompt
 FIELDS = ("name", "description", "aliases", "entities", "confirm", "taught_by", "channel", "taught")
 DOMAINS = ("alarm_control_panel", "automation", "binary_sensor", "button", "calendar", "camera", "climate", "counter",
@@ -55,7 +57,8 @@ _UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 
 
 def slug(name: str) -> str:
-    """The file name of a skill: "Heizung an" -> "heizung-an". A name with letters that have no ASCII form
+    """The file name made from a skill's name when Claude gave no English one: "Heizung an" -> "heizung-an". A name
+    with letters that have no ASCII form
     ("Увімкни світло") gets a short hash of the name, so that two such names do not share a file."""
     folded = " ".join(str(name or "").casefold().split())
     s = unicodedata.normalize("NFKD", folded.translate(_UMLAUTS))
@@ -364,9 +367,13 @@ class Skills:
         if gone:
             return None, (f"Not stored: {', '.join(gone)} is neither an entity nor a service in Home Assistant. Find "
                           "the right entity with ha_search.")
-        path = existing["path"] if existing else f"{FOLDER}/{slug(name)}.md"
+        # a new skill: the English file name Claude chose from its content; else one made from the name
+        file = str(data.get("file") or "").strip().casefold().removesuffix(".md")
+        file = file if FILE.fullmatch(file) and len(file) <= 60 else slug(name)
+        path = existing["path"] if existing else f"{FOLDER}/{file}.md"
         if existing is None and self.store.read(path) is not None:
-            return None, f"Another skill already uses the file {path}: choose a name that tells them apart."
+            return None, (f"Another skill already uses the file {path}: choose another English file name (file) that "
+                          "tells them apart.")
         content = render(meta, steps)
         if len(content.encode("utf-8")) > brainmemory.MAX_BYTES:
             return None, "The skill is too long: keep the steps short."

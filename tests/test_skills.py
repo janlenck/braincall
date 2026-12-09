@@ -147,6 +147,21 @@ def test_slug_of_names_without_an_ascii_form():
     assert skills_mod.slug("Світло 2").startswith("2-")
 
 
+def test_the_file_name_is_english_chosen_by_claude(skills, store):
+    wanted, why = skills.preview({"name": "Увімкни світло", "file": "lights-on", "steps": "switch.wallbox"}, "Maryna",
+                                 "phone")
+    assert wanted["path"] == "skills/lights-on.md", why
+    skills.save(wanted)
+    assert skills.find("lights on")[0]["name"] == "Увімкни світло"  # the file name is found like a name
+    wanted, why = skills.preview({"name": "Увімкни опалення", "file": "lights-on", "steps": "x"}, "Maryna", "phone")
+    assert wanted is None and "choose another English file name" in why
+    for bad in ("Lights On", "../x", "світло", "a" * 61, ""):  # not usable: made from the name
+        wanted, _ = skills.preview({"name": "Heizung an", "file": bad, "steps": "x"}, "Jan", "phone")
+        assert wanted["path"] == "skills/heizung-an.md", bad
+    wanted, _ = skills.preview({"name": "Увімкни світло", "file": "other", "steps": "y"}, "Maryna", "phone")
+    assert wanted["path"] == "skills/lights-on.md" and not wanted["new"]  # a change keeps its file
+
+
 def test_two_ukrainian_skills_get_two_files(skills, store):
     for name in ("Увімкни світло", "Увімкни опалення"):
         wanted, why = skills.preview({"name": name, "steps": "switch.wallbox"}, "Maryna", "phone")

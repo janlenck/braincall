@@ -477,8 +477,10 @@ a skill Claudine goes straight to its steps instead of searching Home Assistant 
 
 One Markdown file per skill in `skills/` of the Brain Memory store (#111): `/data/memory/skills/` in the add-on (part
 of its backup, not reachable through Samba or the file editor), `logs/memory/skills/` otherwise, where it can be
-edited by hand (a file that cannot be read is logged and left out). The file name comes from the name
-(`heizung-an.md`); a name without an ASCII form gets a short hash (`skill-1a2b3c4d.md`):
+edited by hand (a file that cannot be read is logged and left out). The file name is English, chosen by Claudine
+from what the skill does, whatever language it was taught in (`heating-on.md` for "Heizung an", `lights-on.md` for
+"Увімкни світло"); it stays when the skill is changed. Without one it is made from the name, with a short hash for a
+name without an ASCII form (`skill-1a2b3c4d.md`):
 
 ```markdown
 ---
