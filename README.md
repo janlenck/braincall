@@ -809,6 +809,11 @@ Not part of this yet (see #50): limits per person, and skills.
   transcription, Claude's first token and sentence, the first TTS audio, filler and playback, and the tool calls with
   their duration. At the end of a call: median and maximum per step, e.g.
   `Timing of 6 turns, median/max ms after end of speech: end detected 452/470, STT 980/1400, …, first audio 640/1210`.
+- **Prompt caching:** the tools and the static part of the system prompt are cached at Anthropic, and so is the
+  conversation so far: from the second request of a call on they are read from the cache (cheaper, the first token
+  comes sooner). The time and the web limits of the day come after the cached part. At debug level every request
+  logs `Cache turn: 3100 read, 250 written, 12 uncached input` (`Cache follow-up: …` for the evaluation of a
+  planned call).
 
 ## Languages
 

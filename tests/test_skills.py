@@ -8,7 +8,7 @@ import pytest
 import assist
 import brainmemory
 import skills as skills_mod
-from brain import Brain
+from brain import Brain, system_text
 from config import parse_access
 from conftest import make_cfg
 from test_brain import FakeMessages, StubHA, ToolUseBlock, message, names
@@ -372,7 +372,7 @@ def test_taught_on_the_phone_is_used_in_assist_at_once(brain, store):
     assist.converse(brain, brain.cfg, assist.Conversations(),
                     assist.parse({"text": "Charge the car", "user_name": "Maryna"}), events.append, lambda: False,
                     "Jan")
-    assert "“Auto laden”" in fake.requests[0]["system"]
+    assert "“Auto laden”" in system_text(fake.requests[0]["system"])
     out = next(e["result"] for e in events if e["type"] == "tool_result")
     assert "switch.wallbox einschalten" in out and "Ask first" in out
     assert "ha_control" not in names(fake.requests[1]["tools"])  # read: the skill does not let her switch

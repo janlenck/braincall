@@ -6,7 +6,7 @@ import pytest
 import assist
 import phrases
 import rights
-from brain import Brain
+from brain import Brain, system_text
 from config import parse_access
 from conftest import make_cfg
 from test_brain import FakeMessages, StubHA, ToolUseBlock, message, tool
@@ -380,7 +380,7 @@ def test_text_chat_streams_markdown_as_written(brain):
     assert len([e for e in events if e["type"] == "text"]) > 3  # streamed in pieces
     assert events[-1] == {"type": "end", "conversation_id": events[0]["conversation_id"],
                           "continue_conversation": False}
-    system = fake.requests[0]["system"]
+    system = system_text(fake.requests[0]["system"])
     assert "You answer in the\nchat of Home Assistant" in system and "phone call" not in system
     assert fake.requests[0]["messages"][0]["content"] == (
         "[System: Jan is writing to you. Answer the request right away.]\nTemperaturen?")
@@ -392,7 +392,7 @@ def test_voice_gets_sentences_cleaned_for_speech(brain):
                           message("Im **Wohnzimmer** sind es 21 Grad. In der Küche 19 Grad."))
     assert [e["text"] for e in events if e["type"] == "text"] == [
         "Im Wohnzimmer sind es 21 Grad.", " In der Küche 19 Grad."]
-    assert "voice assistant of Home Assistant" in fake.requests[0]["system"]
+    assert "voice assistant of Home Assistant" in system_text(fake.requests[0]["system"])
     assert "the area “Küche”" in fake.requests[0]["messages"][0]["content"]
 
 
@@ -401,7 +401,7 @@ def test_assist_has_no_line_to_hang_up_but_an_admin_may_plan_calls(brain):
     _, fake, _ = run(brain, {"text": "Hallo", "user_name": "Jan"}, message("Hallo."))
     names = {t["name"] for t in fake.requests[0]["tools"]}
     assert "ha_control" in names and "plan_call" in names and "hang_up" not in names
-    system = fake.requests[0]["system"]
+    system = system_text(fake.requests[0]["system"])
     assert "plan_call" in system and "hang up" not in system and "list of Brain Call tasks" in system
 
 
@@ -409,7 +409,7 @@ def test_only_an_admin_plans_calls_in_assist(brain):
     brain.tasks = object()
     _, fake, _ = run(brain, {"text": "Ruf Walter an", "user_id": "0f3a-uuid-maryna"}, message("Das geht nicht."))
     assert "plan_call" not in {t["name"] for t in fake.requests[0]["tools"]}
-    assert "plan_call" not in fake.requests[0]["system"]
+    assert "plan_call" not in system_text(fake.requests[0]["system"])
 
 
 def plan_tool(id_="p1", **inp):
@@ -660,8 +660,8 @@ def test_web_follows_the_entries(brain):
     brain.cfg["web_access"] = True
     _, fake, _ = run(brain, {"text": "Wann fährt der Zug?", "user_id": "0f3a-uuid-maryna"}, message("Um acht."))
     assert {"web_search", "web_fetch"} <= {t["name"] for t in fake.requests[0]["tools"]}
-    assert "name the pages you used as Markdown links" in fake.requests[0]["system"]
-    assert "No URLs, no source lists" not in fake.requests[0]["system"]
+    assert "name the pages you used as Markdown links" in system_text(fake.requests[0]["system"])
+    assert "No URLs, no source lists" not in system_text(fake.requests[0]["system"])
     _, fake, _ = run(brain, {"text": "Wann fährt der Zug?", "user_id": "0f3a-uuid-maryna", "device_name": "x",
                              "area_name": "Küche", "channel": "voice"}, message("Das weiß ich nicht."))
     assert not {"web_search", "web_fetch"} & {t["name"] for t in fake.requests[0]["tools"]}

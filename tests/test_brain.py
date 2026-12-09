@@ -6,7 +6,7 @@ import pytest
 from anthropic.types import Message, TextBlock, ToolUseBlock, Usage
 
 import brain as brain_mod
-from brain import Brain, SentenceSplitter
+from brain import Brain, SentenceSplitter, system_text
 from config import ACCESS, parse_access
 from conftest import make_cfg
 
@@ -480,7 +480,7 @@ def test_turn_plain_answer(brain):
     assert hang is False
     assert said == ["Hallo Jan, wie kann ich helfen?"]
     assert messages[-1]["role"] == "assistant"
-    assert "Current time" in fake.requests[0]["system"]
+    assert "Current time" in system_text(fake.requests[0]["system"])
 
 
 def test_turn_runs_tools_then_answers(brain, ha):

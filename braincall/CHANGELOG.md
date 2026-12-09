@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.22.2
+
+New: prompt caching. The system prompt, the tools and the conversation so far are read from Anthropic's cache from
+the second request of a call on (#31).
+
+- Three cache breakpoints per request: the last tool before the web tools (their `max_uses` follows the limits of
+  the day), the static part of the system prompt, and the conversation (automatic, it moves along with every turn).
+  On the phone, in Brain Assist and in the evaluation of planned calls
+- The system prompt is now two blocks: the rules, web rules, skills, language and `extra_prompt` first (the same in
+  every call with the same access, channel and language), then the current time and the web limits used up today
+- 5-minute cache: the turns of a call are seconds apart and every read keeps the entry alive. Written tokens cost
+  1.25×, read tokens a fraction of the input price
+- The time is given to the minute and comes before the conversation: in a turn in a new minute the conversation is
+  written to the cache again, the tools and the system prompt are still read from it
+- At debug level every request logs what was read from the cache, what was written and what came without it:
+  `Cache turn: 3100 read, 250 written, 12 uncached input`. The first-token time in the timing log shows the effect
+- The tool definitions are copied for the request, the shared ones stay unchanged; the tool order is the same in
+  every turn
+- `anthropic>=0.83` (top-level `cache_control`), installed at the next start if older
+
 ## 1.22.1
 
 New: skill memory, how things are done in this home: taught once by an admin, used by everyone on the phone and in
