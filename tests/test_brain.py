@@ -46,7 +46,7 @@ def brain(ha):
 
 # ---------------------------------------------------------------- tools_for
 @pytest.mark.parametrize("access, expected", [
-    ("admin", {"hang_up", *READ, "ha_control", "ha_create_event", *SHOP}),
+    ("admin", {"hang_up", *READ, "ha_logbook", "ha_control", "ha_create_event", *SHOP}),
     ("guest", {"hang_up"}),
     ("read", {"hang_up", *READ}),
     ("calendar", {"hang_up", "ha_busy_times", "ha_create_event"}),
@@ -194,6 +194,39 @@ def test_history_not_for_callers_without_read(brain, ha, access):
     assert brain._run_tool(block("ha_history", entity_id="cover.garage"), brain.tools_for(a), a) \
         == "Not allowed in this call."
     assert ha.calls == []
+
+
+def test_run_tool_logbook_for_admins(brain, ha):
+    a = parse_access("admin")
+    tools = brain.tools_for(a)
+    assert brain._run_tool(block("ha_logbook"), tools, a) == "logbook ok"
+    assert brain._run_tool(block("ha_logbook", start="2026-11-07", query="Waschmaschine"), tools, a) == "logbook ok"
+    assert brain._run_tool(block("ha_logbook", hours=6, entity_id="cover.garage", states=True), tools, a) \
+        == "logbook ok"
+    assert ha.calls == [("logbook", (None, "", "", "", "", False), {}),
+                        ("logbook", (None, "2026-11-07", "", "", "Waschmaschine", False), {}),
+                        ("logbook", (6, "", "", "cover.garage", "", True), {})]
+
+
+@pytest.mark.parametrize("access", ["read", "read, calendar, shopping", "guest", "calendar", "shopping"])
+def test_logbook_only_for_admins(brain, ha, access):
+    """#124: not part of read, and refused in _call_tool even if the tool were in the list."""
+    a = parse_access(access)
+    assert "ha_logbook" not in names(brain.tools_for(a))
+    assert brain._run_tool(block("ha_logbook"), brain.tools_for(a), a) == "Not allowed in this call."
+    assert brain._run_tool(block("ha_logbook"), brain.tools_for(parse_access("admin")), a) \
+        == "Not allowed in this call."
+    assert ha.calls == []
+
+
+def test_logbook_not_in_follow_up_tools(brain):
+    task = {"follow_up": [{"tool": t} for t in ("ha_logbook", "ha_events", "shopping_list")]}
+    assert "ha_logbook" not in names(brain.follow_up_tools(task))
+
+
+def test_prompt_on_the_logbook(brain):
+    prompt = brain.system("de")
+    assert "ha_logbook" in prompt and "never add a name or detail" in prompt
 
 
 @pytest.mark.parametrize("access", ["guest", "calendar", "shopping"])

@@ -41,8 +41,8 @@ After a call, the language the person spoke for most of it becomes the language 
 
 | access | may |
 |---|---|
-| `admin` | everything: read and control Home Assistant, appointments |
-| `read` | read everything (also history, energy statistics, automations and appointments with details), change nothing |
+| `admin` | everything: read and control Home Assistant, appointments, the logbook |
+| `read` | read everything (also history, energy statistics, automations and appointments with details) except the logbook, change nothing |
 | `calendar` | only free/busy times, no details; books an appointment in a free slot without asking you |
 | `shopping` | only the *Shopping list*, and what was bought when |
 | `guest` | nothing, takes a message |
@@ -115,6 +115,16 @@ the heat pump or the average outdoor temperature. Totals reach up to a few minut
 They can also ask what happened recently, e.g. "When was the garage door last open?", "Was anyone at the front
 door today?" or "How long was the light on?". The answer comes from the recorder, which keeps about 10 days
 by default (`recorder: purge_keep_days`); at most 31 days per question.
+
+## Logbook
+
+Only callers with access `admin` can ask what was written to the Home Assistant logbook, e.g. "What did the washing
+machine automation log today?" or "When was the alarm logged?" (tool `ha_logbook`). The assistant finds entries by
+time, entity or words of the text and reads out time, name and text, newest first, with what caused them. A whole
+day is condensed: state changes without a text are only counted unless you ask for them, and with many entries she
+says the newest and that there are more. Any automation or integration can write to the logbook, so `read` does not
+include it, and in Brain Assist an admin on a device without `admin` does not get it either. The texts are not
+written to the add-on log.
 
 ## Automations
 

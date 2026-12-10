@@ -677,3 +677,23 @@ def test_web_follows_the_entries(brain):
 ])
 def test_language_of_a_written_message(text, lang):
     assert phrases.detect(text) == lang
+
+
+# ---------------------------------------------------------------- logbook (#124)
+def test_logbook_not_for_an_admin_on_a_device_without_admin():
+    """An admin logged in on the kitchen device (read) gets read: no logbook, and _call_tool refuses it."""
+    callers = cfg().callers
+    ha = StubHA()
+    b = Brain(cfg(), ha)
+    access = assist.identify(callers, req(user_name="Jan", device_name="Küche"))["access"]
+    assert access == {"read"}
+    assert "ha_logbook" not in {t["name"] for t in b.tools_for(access)}
+    assert b._run_tool(SimpleNamespace(name="ha_logbook", input={}), b.tools_for(parse_access("admin")), access) \
+        == "Not allowed in this call."
+    admin = assist.identify(callers, req(user_name="Jan"))["access"]
+    assert "ha_logbook" in {t["name"] for t in b.tools_for(admin)}
+    assert ha.calls == []
+
+
+def test_read_note_excludes_the_logbook():
+    assert "except the logbook" in rights.note(parse_access("read"), "Maryna", "Jan", False, False)

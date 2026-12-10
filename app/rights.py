@@ -33,7 +33,7 @@ def note(access, name: str, owner: str, calendar_write: bool, shopping_history: 
     parts = [granted] if granted else []
     if "read" in access:
         parts.append(f"{who} may ask about everything in Home Assistant (states, sensors, appointments "
-                     "with details), but must not switch or change anything. ")
+                     "with details) except the logbook, but must not switch or change anything. ")
     elif "calendar" in access:
         parts.append(f"{who} may ask whether {owner} is free or busy (ha_busy_times: you only see busy times, "
                      "never guess or reveal what an appointment is). ")
