@@ -129,6 +129,7 @@ class CallSession:
         self.sentence_q: queue.Queue = queue.Queue()
         self.audio_q: queue.Queue = queue.Queue()
         self.transcript: list[str] = []
+        self.sensitive = False  # the logbook was read (#124): answers at info only by their length
         self.access = frozenset({"guest"})
         self.web = False  # the caller's web setting (main.web_for): None = by access, False = never
         self.actions: list[str] = []  # changing tool calls, for the summary
@@ -508,7 +509,9 @@ class CallSession:
                     self._timer.mark("filler", now)
         if text:
             name = self.cfg.assistant_name or "Claude"
-            log.info("%s: %s%s", name, text, "" if kind == ANSWER else f" ({kind})")
+            log.info("%s: %s%s", name, rights.loggable(text, self.sensitive), "" if kind == ANSWER else f" ({kind})")
+            if self.sensitive:
+                log.debug("%s: %s", name, text)
             self.transcript.append(f"{name}: {text}")
         self._send(pcm)
         if self.mailbox and kind == ANSWER and self.alive() and not self.interrupt.is_set():
@@ -659,6 +662,8 @@ class CallSession:
                 self._turn_tool_phrase = True
 
     def _after_tool(self, name: str, seconds: float):
+        if name in rights.ADMIN_ONLY_READS:
+            self.sensitive = True
         if self._timer is not None:
             self._timer.tool(name, seconds)
 

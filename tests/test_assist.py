@@ -677,3 +677,43 @@ def test_web_follows_the_entries(brain):
 ])
 def test_language_of_a_written_message(text, lang):
     assert phrases.detect(text) == lang
+
+
+# ---------------------------------------------------------------- logbook (#124)
+def test_logbook_not_for_an_admin_on_a_device_without_admin():
+    """An admin logged in on the kitchen device (read) gets read: no logbook, and _call_tool refuses it."""
+    callers = cfg().callers
+    ha = StubHA()
+    b = Brain(cfg(), ha)
+    access = assist.identify(callers, req(user_name="Jan", device_name="Küche"))["access"]
+    assert access == {"read"}
+    assert "ha_logbook" not in {t["name"] for t in b.tools_for(access)}
+    assert b._run_tool(SimpleNamespace(name="ha_logbook", input={}), b.tools_for(parse_access("admin")), access) \
+        == "Not allowed in this call."
+    admin = assist.identify(callers, req(user_name="Jan"))["access"]
+    assert "ha_logbook" in {t["name"] for t in b.tools_for(admin)}
+    assert ha.calls == []
+
+
+def test_read_note_excludes_the_logbook():
+    assert "except the logbook" in rights.note(parse_access("read"), "Maryna", "Jan", False, False)
+
+
+def test_read_admin_only_and_loggable():
+    msgs = [{"role": "user", "content": "Logbuch?"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "x", "name": "ha_logbook", "input": {}}]}]
+    assert rights.read_admin_only(msgs) and not rights.read_admin_only(msgs[:1])
+    assert not rights.read_admin_only([{"role": "assistant", "content": [{"type": "tool_use", "name": "ha_state"}]}])
+    assert rights.loggable("Post ist da", False) == "Post ist da"
+    hidden = rights.loggable("Post ist da", True)
+    assert "Post" not in hidden and "11 characters" in hidden
+
+
+def test_answer_after_the_logbook_is_not_logged_at_info(brain, ha, caplog):
+    caplog.set_level("INFO", logger="assist")
+    events, _, store = run(brain, {"text": "Was steht im Logbuch?", "user_name": "Jan"},
+                           message(tool("ha_logbook", "lb1"), stop="tool_use"), message("Post ist da, um 12 Uhr."))
+    assert "Post ist da" in text_of(events)  # the admin gets the answer
+    assert ha.calls[0][0] == "logbook"
+    infos = " ".join(r.getMessage() for r in caplog.records if r.levelname == "INFO")
+    assert "Post ist da" not in infos and "characters after the logbook" in infos

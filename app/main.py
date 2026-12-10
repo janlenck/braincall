@@ -48,6 +48,7 @@ import models  # noqa: E402
 import notes  # noqa: E402
 import phrases  # noqa: E402
 import rhythm  # noqa: E402
+import rights  # noqa: E402
 import shopping  # noqa: E402
 import skills  # noqa: E402
 import tasks  # noqa: E402
@@ -334,7 +335,10 @@ def after_assist(conv):
         summary = brain.summarize(conv.transcript, conv.label, conv.actions, lang, channel=conv.channel)
         if not summary:
             return
-        log.info("Summary (Assist, %s): %s", conv.label, summary)
+        sensitive = rights.read_admin_only(conv.messages)
+        log.info("Summary (Assist, %s): %s", conv.label, rights.loggable(summary, sensitive))
+        if sensitive:
+            log.debug("Summary (Assist, %s): %s", conv.label, summary)
         calls.add(person["who"], summary, person["access"], when=datetime.fromtimestamp(conv.ended, timezone.utc),
                   channel=f"assist-{conv.channel}", device=conv.device)
     except Exception:  # noqa: BLE001
@@ -496,7 +500,9 @@ def after_call(answered: bool, number: str, started: float, ended: float, sessio
                 except Exception:  # noqa: BLE001
                     log.exception("Settling the call backs to %s failed", number)
             if summary:
-                log.info("Summary: %s", summary)
+                log.info("Summary: %s", rights.loggable(summary, getattr(session, "sensitive", False)))
+                if getattr(session, "sensitive", False):
+                    log.debug("Summary: %s", summary)
                 try:
                     calls.add(memory.who(caller, number), summary, access, inbound,
                               datetime.fromtimestamp(ended, timezone.utc))

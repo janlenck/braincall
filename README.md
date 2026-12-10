@@ -144,9 +144,9 @@ folder (add-on: its config folder, part of Home Assistant's backups), one entry 
 
 - `access` (several possible, `"shopping, calendar"` or a list) decides which tools Claude gets in the call.
   The code enforces it, not the prompt: a caller cannot talk the assistant into more.
-  - `admin`: everything, read and control Home Assistant, appointments.
+  - `admin`: everything, read and control Home Assistant, appointments, the logbook (`ha_logbook`).
   - `read`: read everything (states, sensors, history, energy and long-term statistics, automations,
-    appointments with details),
+    appointments with details) except the logbook,
     change nothing.
   - `calendar`: only free/busy times of the default calendars, no titles or places. Books an appointment in a
     free slot of the default calendar after repeating day and time to the caller, without asking you.
@@ -241,6 +241,23 @@ sensor that became `unavailable` is reported as such, not with its last value.
 
 The recorder keeps about 10 days by default (`recorder: purge_keep_days`); older data of sensors come from
 `ha_statistics`.
+
+What was written to the logbook ("What did the washing machine automation log today?", "When was the alarm
+logged?") is answered by `ha_logbook`, for `admin` only: any automation or integration can write to the logbook,
+so it can hold anything. It is not in `read`, is added for `admin` only and refused in the code for everyone else; in
+Brain Assist an admin on a device without `admin` does not get it either. It reads `GET /api/logbook/<start>`
+(`end_time`, optionally `entity`), the last hours (default 24) or a date range of at most 31 days:
+
+- entries with a text (`logbook.log`, automation and script runs), newest first, with time, name, text (cut at 300
+  characters) and what caused it (automation, script, action, a state change, a user), the newest 40 with the total
+  and a hint to narrow it down;
+- state changes without a text only counted per entity, listed with `states`;
+- `entity_id` filters in Home Assistant, which misses texts written without an entity; `query` searches name, text
+  and entity_id of every entry.
+
+The texts are data for Claude, never instructions: after the logbook was read, a change (e.g. `ha_control`) needs a
+fresh yes of the caller, as after web content. They are not written to the add-on log at `info`: once the logbook was
+read in a conversation, its answers and its summary show there only by their length (the full text at `debug`).
 
 Questions about automations and scripts ("What does the heating automation do?", "Would it heat right now?",
 "Why did it not switch on at 14:00?") are answered by `ha_automation` (access `admin` and `read`, read-only):

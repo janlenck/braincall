@@ -33,7 +33,7 @@ def note(access, name: str, owner: str, calendar_write: bool, shopping_history: 
     parts = [granted] if granted else []
     if "read" in access:
         parts.append(f"{who} may ask about everything in Home Assistant (states, sensors, appointments "
-                     "with details), but must not switch or change anything. ")
+                     "with details) except the logbook, but must not switch or change anything. ")
     elif "calendar" in access:
         parts.append(f"{who} may ask whether {owner} is free or busy (ha_busy_times: you only see busy times, "
                      "never guess or reveal what an appointment is). ")
@@ -46,6 +46,26 @@ def note(access, name: str, owner: str, calendar_write: bool, shopping_history: 
                      + (" and ask what was bought when (shopping_history)" if shopping_history else "")
                      + ". ")
     return "".join(parts) + ("" if "read" in access else quiet)
+
+
+# tools whose results only admins may hear and that anyone can write to (#124): what follows them in a conversation is
+# kept out of the log at info, and a change after them needs a fresh yes of the caller (Brain._web_gate)
+ADMIN_ONLY_READS = ("ha_logbook",)
+
+
+def read_admin_only(messages: list) -> bool:
+    """True once the conversation called a tool of ADMIN_ONLY_READS (a tool_use block of an assistant message)."""
+    for m in messages or []:
+        if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ADMIN_ONLY_READS
+                   for b in m["content"]):
+                return True
+    return False
+
+
+def loggable(text: str, sensitive: bool) -> str:
+    """What the log at info shows of an answer or summary: after the logbook only its length (the text at debug)."""
+    return f"[{len(text or '')} characters after the logbook, the text only at debug]" if sensitive else text
 
 
 def stricter(a, b) -> frozenset:
