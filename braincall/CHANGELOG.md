@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.23.0
+
+Fixed: a skill taught on the phone was not stored after the yes; new: general notes in the memory (#123).
+
+- `skill_edit` asked for a confirmation again and again. The yes counted only if the confirming call carried exactly
+  the content of an earlier unconfirmed call and the caller spoke after that call. A skill read back by Claudine on her
+  own (the first `skill_edit` came after the yes) or worded a little differently in the confirming call could never be
+  stored in that turn, and the refusal sounded as if the yes were missing, so she tried again at once
+- Now the read-back is kept under a short key (the skill's file or name) and what was read back is stored, like
+  `plan_call`. Other entities, numbers, quoted values or `confirm` in the confirming call need a new read-back; other
+  wording of description, aliases and steps does not. Without any yes nothing is stored, as before
+- The refusal says what is missing: nothing read back yet, the caller has not answered, or this differs from what was
+  read back; and not to call the tool again before the caller has answered. A second call in the same turn changes
+  nothing, not even the time of the read-back. The tool description says to call `skill_edit` before asking
+- A refused save is logged at `info` with its reason, without the content
+- `contact_edit` confirms the same way (short key, what was read back is stored, the same messages)
+- New: general notes. An admin can tell Claudine on the phone or in Brain Assist to remember something general, add to
+  it, have it read out or removed (`note_edit`, after a read-back and a yes). `preferences.md`, how she talks, goes into
+  the system prompt of every conversation, for everyone, so it holds nothing personal (numbers, mail addresses, dates
+  and birthdays are refused, also spoken as "3. Mai"). `profile.md`, other facts, reaches admins only until the access
+  per path of #111. Same format as the Brain Memory store, nothing to migrate. Notes never grant rights or override the
+  rules of the phone system
+
 ## 1.22.4
 
 Fixed: the daily token limit counted cached tokens in full, so people were cut off far too early (#120).

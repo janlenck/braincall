@@ -283,6 +283,19 @@ assistant reads the skill back and stores it after a yes. "Welche Skills kennst 
 The skills are Markdown files in the add-on's own `/data/memory/skills/` (part of its backup, not reachable through
 Samba or the file editor).
 
+## General notes
+
+What is no way of doing something goes into general notes, also taught by an administrator on the phone or in Brain
+Assist, after a read-back and a yes: "Merk dir: sprich alle mit Du an", "Was hast du dir allgemein gemerkt?",
+"Vergiss das mit dem Du".
+
+- **How the assistant talks** (`preferences.md`) applies in every conversation from the next one on, for everyone,
+  guests too. So nothing personal goes in there: numbers, mail addresses, dates and birthdays are refused.
+- **Other facts** ("Der Müll wird dienstags abgeholt", `profile.md`) only administrators hear.
+- Notes never grant rights and never override the rules of the phone system.
+
+Both are Markdown files in `/data/memory/`, next to the skills.
+
 ## Planned calls with a task
 
 With *Planned calls* on, a caller with access `admin` can say e.g. "Ruf im Restaurant Seeblick an und reservier einen

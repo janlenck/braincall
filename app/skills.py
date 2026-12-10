@@ -145,6 +145,35 @@ def entities_of(meta: dict, body: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_LIST_MARK = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_QUOTED = re.compile(r'"([^"\n]{1,80})"|„([^“”"\n]{1,80})[“”"]|“([^”\n]{1,80})”|»([^«\n]{1,80})«')
+
+
+def _number(text: str) -> str:
+    """A number as compared: 21, 21.0 and 21,00 are the same value."""
+    return f"{float(text.replace(',', '.')):f}".rstrip("0").rstrip(".")
+
+
+def same_name(a: str, b: str) -> bool:
+    """The same skill name, compared in full like Skills.preview (slug() is cut at 50 characters)."""
+    return _fold(a) == _fold(b)
+
+
+def essence(wanted: dict) -> list:
+    """What a yes to a read-back skill is given to (#123): its entities (as checked, services left out), the numbers
+    and quoted values in its steps and whether to ask first. The wording of the description, the aliases and the
+    steps around them may differ in the call that confirms it, and a service named or not: what was read back is
+    stored, so whatever this misses, the caller heard what is stored. A different temperature, option or device
+    means Claude wants something else than was read back: that needs a new read-back."""
+    steps = str(wanted.get("steps") or "").casefold()
+    ids = sorted({e.casefold() for e in wanted.get("entities") or []})
+    rest = _LIST_MARK.sub(" ", ENTITY.sub(" ", steps))  # "1." of a numbered list and digits in ids are no values
+    numbers = sorted({_number(n) for n in _NUMBER.findall(rest)})
+    quoted = sorted({_fold(next(g for g in m.groups() if g)) for m in _QUOTED.finditer(steps)})
+    return [ids, numbers, quoted, bool(wanted.get("confirm"))]
+
+
 class Skills:
     """The skills in the store's folder skills/, with their use counts beside the store."""
 
@@ -227,8 +256,10 @@ class Skills:
             out += ("- An admin can teach you a skill (\"merk dir: Auto laden heißt …\") or ask you to change or "
                     "forget one: use skill_edit. Collect the name, a one-line description, the phrases people use "
                     "for it, the steps with the exact entity ids (check them with ha_search) and whether to ask "
-                    "before doing it. Write it in the language it was taught in. After you did something in several "
-                    "steps that is no skill yet, you may offer once to remember it as a skill.\n")
+                    "before doing it. Write it in the language it was taught in. Call skill_edit before you read it "
+                    "back and ask, never only after the yes. After you did something in several steps that is no "
+                    "skill yet, you may offer once to remember it as a skill. A rule on how you talk or a fact that "
+                    "is no way of doing something is no skill (it would only be looked up by its name): note_edit.\n")
         return out
 
     # ---------------------------------------------------------------- using one

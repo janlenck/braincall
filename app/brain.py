@@ -13,6 +13,7 @@ import config
 import contacts as contacts_mod
 import inbox as inbox_mod
 import limits as limits_mod
+import notes as notes_mod
 import skills as skills_mod
 import tasks as tasks_mod
 import web as web_mod
@@ -476,9 +477,10 @@ TOOL_SKILL_EDIT = {
     "name": "skill_edit",
     "description": "The skills (admins only). action list: all skills. show: one skill with its file. save: teach a "
                    "new skill or change one (the same name changes it; fields left out keep their value). forget: "
-                   "delete it. save and forget: call it first without confirmed, the phone system checks it (also the "
-                   "entity ids against Home Assistant) and tells you what to read back; only after a yes, call it "
-                   "again with the same values and confirmed=true.",
+                   "delete it. save and forget: always call it first without confirmed, BEFORE you ask the person: "
+                   "the phone system checks it (also the entity ids against Home Assistant) and tells you what to "
+                   "read back. Read it back, ask and end your answer. Only after the person's yes, call it again "
+                   "with confirmed=true: what was read back is stored. A yes before that first call does not count.",
     "input_schema": {
         "type": "object",
         "properties": {
@@ -502,10 +504,30 @@ TOOL_SKILL_EDIT = {
         "required": ["action"],
     },
 }
+TOOL_NOTE_EDIT = {
+    "name": "note_edit",
+    "description": "General notes (admins only) that are no skill. kind preference: how you talk, in every "
+                   "conversation, also with guests (nothing personal). kind fact: anything else to remember, only "
+                   "admins hear it. action show: the notes of that kind with their numbers. add: a new note (text, "
+                   "one short sentence, in the language it was said in). remove: forget one (text: its number or "
+                   "words of it). add and remove: always call it first without confirmed, BEFORE you ask; read back "
+                   "what it tells you, ask and end your answer; only after the person's yes, call it again with "
+                   "confirmed=true.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["show", "add", "remove"]},
+            "kind": {"type": "string", "enum": ["preference", "fact"]},
+            "text": {"type": "string", "description": "add: the note; remove: its number or words of it"},
+            "confirmed": {"type": "boolean", "description": "only true after the caller said yes to the read-back"},
+        },
+        "required": ["action", "kind"],
+    },
+}
 # recorded for the summary after the call, and only run for words the caller really finished saying
 MUTATING = ("ha_control", "ha_create_event", "shopping_edit", "shopping_rhythm", "plan_call", "contact_edit",
-            "task_edit", "messages", "skill_edit")
-ASKING = ("plan_call", "contact_edit", "task_edit", "skill_edit")  # read back, stored only after a yes, in code
+            "task_edit", "messages", "skill_edit", "note_edit")
+ASKING = ("plan_call", "contact_edit", "task_edit", "skill_edit", "note_edit")  # read back, stored only after a yes
 SKILL_STEPS = ("ha_control", "ha_create_event", "shopping_edit")  # changes that carry out a skill
 ADMIN = frozenset({"admin"})
 MAX_FOLLOW_REQUESTS = 12   # requests of one follow-up after a planned call
@@ -755,6 +777,7 @@ class Brain:
         self.shopping = None  # shopping.Shopping while the automatic shopping list is on (set by main)
         self.inbox = None  # inbox.Inbox: the calls taken for the owner, messages tool for admins (set by main)
         self.skills = None  # skills.Skills: the skill memory (#106, set by main)
+        self.notes = None  # notes.Notes: preferences and general notes (#123, set by main)
 
     def tools_for(self, access, web=None, messages=None, limits=None, grants=None, meter=None) -> list:
         """The tools a caller gets: the code decides what is allowed, not the prompt.
@@ -784,6 +807,8 @@ class Brain:
                 tools.append(TOOL_SKILL_EDIT)
             if "admin" in access or self.skills.names():
                 tools.append(TOOL_SKILL_LOOKUP)
+        if self.notes is not None and "admin" in access:
+            tools.append(TOOL_NOTE_EDIT)
         if web_mod.allowed(self.cfg, access, web):
             search, fetch, _ = limits or web_mod.turn_limits(self.cfg, (meter or self.system_meter).web_left(),
                                                              messages or [])
@@ -842,6 +867,8 @@ class Brain:
                 prompt += self.skills.note("admin" in access)
             except Exception:  # noqa: BLE001  the skills must never stop a conversation
                 log.exception("Reading the skills failed")
+        if self.notes is not None:  # preferences for everyone (nothing personal), general notes for admins
+            prompt += self.notes.note("admin" in access)
         prompt += "\n" + LANG_RULES.get(language, LANG_RULES["auto"])
         if self.cfg.extra_prompt:  # set in the configuration: the same in every call
             prompt += "\n" + self.cfg.extra_prompt
@@ -1248,15 +1275,62 @@ class Brain:
             return None, f"Not planned: the callee cannot be saved as a contact: {contacts_mod.problems(errors)}."
         return data, ""
 
+    @staticmethod
+    def _yes(pending: dict, key: str, essence, item, messages: list, confirmed: bool) -> tuple[str, object]:
+        """The state of a change that is read back and done only after a yes, checked in code (#123). pending[key]
+        holds what was read back ({"at", "essence", "item"}) under a short key (action and what it is about), so
+        the call that confirms it only has to mean the same: what is done is what was read back, not this call's
+        wording. essence: what the yes is given to (a different value needs a new read-back).
+        Returns (state, item):
+        "go": confirmed, the caller spoke after the read-back and it is the same: item is what was read back.
+        "waiting": read back, but the caller has not spoken since: nothing changes, not even the time of the read-back.
+        "answered": not confirmed, but the same was read back and the caller spoke since: kept, confirm it now.
+        "early": confirmed, but nothing was read back yet; "differs": confirmed, but not what was read back;
+        "ask": not confirmed. These three note the item as read back now (at the end of this list of messages)."""
+        asked = pending.get(key)
+        if asked is not None and asked["essence"] == essence:
+            if not web_mod.caller_spoke_since(messages, asked["at"]):
+                return "waiting", asked["item"]
+            if not confirmed:
+                return "answered", asked["item"]
+            del pending[key]
+            return "go", asked["item"]
+        pending[key] = {"at": len(messages), "essence": essence, "item": item}
+        return ("ask" if not confirmed else "differs" if asked is not None else "early"), item
+
+    @staticmethod
+    def _not_yet(state: str, tool: str, read_back: str, what: str = "done", kind: str = "") -> str:
+        """What Claude is told when a change is not done yet (#123): what is missing, and that it must not call the
+        tool again before the caller answered, so that it does not try again and again within one turn.
+        what: "stored", "forgotten", …; kind: what it is, e.g. "a new skill"."""
+        wait = f" Do not call {tool} again before the caller has answered."
+        if state == "waiting":
+            return (f"Not {what}: this was read back, but the caller has not answered yet. Ask and end your answer "
+                    "now." + wait)
+        if state == "answered":
+            return (f"This was read back already and the caller has answered since. If the answer was a yes to it, "
+                    f"call {tool} again with confirmed=true now; otherwise do not do it.")
+        if state == "early":
+            why = (f"Not {what}: the phone system had not read this back with you yet, so a yes before it does not "
+                   "count. ")
+        elif state == "differs":
+            why = f"Not {what}: this differs from what was read back, so the yes does not count for it. "
+        else:
+            why = f"Checked, NOT {what} yet" + (f" ({kind})" if kind else "") + ". "
+        return (why + read_back + f" Then ask and end your answer. Only after the caller's yes, call {tool} again "
+                "with confirmed=true; what was read back is done." + wait)
+
     def _skill_edit(self, block, tools: list, messages: list, counters: dict, call: dict | None = None) -> str:
         """skill_edit (admins, #106): lists and shows skills, or checks a new or changed skill (entity ids against
-        Home Assistant) and stores or forgets it only once the caller said something after the read-back."""
+        Home Assistant) and stores or forgets it only once the caller said something after the read-back. What is
+        stored is what was read back (#123), not the wording of the call that confirms it."""
         log.debug("Tool %s %s", block.name, block.input)
         if block.name not in {t["name"] for t in tools} or self.skills is None:
             return "Not allowed in this call."
         data = block.input or {}
         action = str(data.get("action") or "").strip()
         name = " ".join(str(data.get("name") or "").split())
+        confirmed = bool(data.get("confirmed"))
         if action == "list":
             return self.skills.listing()
         if action == "show":
@@ -1269,40 +1343,92 @@ class Brain:
             if skill is None or skills_mod.slug(skill["name"]) != skills_mod.slug(name):
                 names = ", ".join(s["name"] for s in candidates) or ", ".join(self.skills.names()) or "none"
                 return f"No skill named {name!r}: ask which one is meant. Skills: {names}."
-            key = json.dumps(["forget", skill["path"], skill["version"]])
-            if data.get("confirmed") and key in pending and web_mod.caller_spoke_since(messages, pending[key]):
-                del pending[key]
+            state, skill = self._yes(pending, json.dumps(["forget", skill["path"]]), skill["version"], skill,
+                                     messages, confirmed)
+            if state == "go":
                 try:
                     self.skills.forget(skill)
                 except brainmemory.Conflict:
+                    log.info("Skill %s not forgotten: changed meanwhile", skill["path"])
                     return "Not forgotten: the skill was changed meanwhile. Show it again and ask once more."
                 return f"Forgotten: {skill['name']}. Tell the caller briefly."
-            pending[key] = len(messages)
-            return (f"Checked, NOT forgotten yet. Ask briefly whether the skill “{skill['name']}” should be forgotten. "
-                    "Only after a yes, call skill_edit again with action forget, the same name and confirmed=true.")
+            log.info("Skill %s not forgotten yet: %s", skill["path"], state)
+            return self._not_yet(state, "skill_edit", f"Ask briefly whether the skill “{skill['name']}” should be "
+                                 "forgotten (action forget, the same name).", "forgotten")
         who = str((call or {}).get("name") or "").strip() or "an admin"
         channel = str((call or {}).get("channel") or "phone")
         wanted, why = self.skills.preview(data, who, "phone" if channel == "phone" else f"assist {channel}")
         if wanted is None:
+            log.info("Skill %r not stored: %s", name, why.split(":")[0].split(".")[0])
             return why
-        # everything that is stored, except the time it was taught (a yes a minute later is the same yes)
-        key = json.dumps(["save", wanted["path"], wanted["if_version"],
-                          re.sub(r"(?m)^taught: .*$", "", wanted["content"])])
-        if data.get("confirmed") and key in pending and web_mod.caller_spoke_since(messages, pending[key]):
-            del pending[key]
+        # the read-back of the same skill: by its file, or by its name (another file name for a new one is no change)
+        key = json.dumps(["save", wanted["path"]])
+        if key not in pending:
+            key = next((k for k, p in pending.items() if json.loads(k)[0] == "save"
+                        and skills_mod.same_name(p["item"]["name"], wanted["name"])), key)
+        state, item = self._yes(pending, key, skills_mod.essence(wanted), wanted, messages, confirmed)
+        if state == "go":
             try:
-                self.skills.save(wanted)
-            except brainmemory.Conflict:
-                return "Not stored: the skill was changed meanwhile. Show it again and read the change back once more."
+                self.skills.save(item)
+            except brainmemory.Conflict:  # changed meanwhile: checked again against the new version, read back again
+                wanted, why = self.skills.preview(data, who, "phone" if channel == "phone" else f"assist {channel}")
+                if wanted is None:
+                    return "Not stored: the skill was changed meanwhile. " + why
+                pending[json.dumps(["save", wanted["path"]])] = {"at": len(messages), "item": wanted,
+                                                                  "essence": skills_mod.essence(wanted)}
+                log.info("Skill %s not stored: changed meanwhile", wanted["path"])
+                return ("NOT stored yet: the skill was changed meanwhile. Show it, read the change back once more, "
+                        "ask and end your answer. Only after a yes, call skill_edit again with confirmed=true.")
             except (OSError, ValueError) as e:
                 return f"Not stored: {e}."
-            return (f"Stored: the skill “{wanted['name']}”. It applies at once, for everyone, on the phone and in "
+            return (f"Stored: the skill “{item['name']}”. It applies at once, for everyone, on the phone and in "
                     "Brain Assist. Tell the caller briefly.")
-        pending[key] = len(messages)
-        return (f"Checked, NOT stored yet ({'a new skill' if wanted['new'] else 'a change of the skill'}). Read it "
-                f"back briefly: the name “{wanted['name']}”, the steps"
-                + (", and that you will ask before doing it" if wanted["confirm"] else "")
-                + ". Only after a yes, call skill_edit again with the same values and confirmed=true.")
+        log.info("Skill %s not stored yet: %s", item["path"], state)
+        return self._not_yet(state, "skill_edit", f"Read it back briefly: the name “{item['name']}”, the steps"
+                             + (", and that you will ask before doing it" if item["confirm"] else "") + ".",
+                             "stored", "a new skill" if item["new"] else "a change of the skill")
+
+    def _note_edit(self, block, tools: list, messages: list, counters: dict) -> str:
+        """note_edit (admins, #123): shows the preferences or the general notes, or adds or removes one only once the
+        caller said something after the read-back (like skill_edit). What is stored is what was read back."""
+        log.debug("Tool %s %s", block.name, block.input)
+        if block.name not in {t["name"] for t in tools} or self.notes is None:
+            return "Not allowed in this call."
+        data = block.input or {}
+        action = str(data.get("action") or "").strip()
+        kind = str(data.get("kind") or "").strip()
+        if kind not in notes_mod.KINDS:
+            return "Say which kind: preference (how you talk) or fact (anything else to remember)."
+        if action == "show":
+            return self.notes.listing(kind)
+        if action not in ("add", "remove"):
+            return "Unknown action."
+        wanted, why = self.notes.preview(kind, action, str(data.get("text") or ""))
+        if wanted is None:
+            log.info("Note not %s (%s): %s", "added" if action == "add" else "removed", notes_mod.KINDS[kind],
+                     why.split(":")[0].split(".")[0])
+            return why
+        pending = counters.setdefault("note_confirm", {})
+        state, item = self._yes(pending, json.dumps([action, kind]), [wanted["note"], wanted["if_version"]], wanted,
+                                messages, bool(data.get("confirmed")))
+        if state == "go":
+            try:
+                self.notes.save(item)
+            except brainmemory.Conflict:
+                log.info("Note not stored (%s): changed meanwhile", notes_mod.KINDS[kind])
+                return "Not stored: the notes were changed meanwhile. Call note_edit again without confirmed."
+            except (OSError, ValueError) as e:
+                return f"Not stored: {e}."
+            if action == "remove":
+                return f"Forgotten: “{item['note']}”. Tell the caller briefly."
+            return (f"Noted: “{item['note']}”. " + ("It applies from now on, in every conversation, on the phone and "
+                                                     "in Brain Assist." if kind == "preference" else
+                                                     "Only admins hear it.") + " Tell the caller briefly.")
+        log.info("Note not %s yet (%s): %s", "added" if action == "add" else "removed", notes_mod.KINDS[kind], state)
+        what = ("remember " if action == "add" else "forget ") + f"“{item['note']}”"
+        where = (" (how you talk, in every conversation)" if kind == "preference" else " (a general note)")
+        return self._not_yet(state, "note_edit", f"Read it back briefly: you will {what}{where}.",
+                             "stored" if action == "add" else "forgotten")
 
     def _contact_edit(self, block, tools: list, messages: list, counters: dict) -> str:
         """contact_edit (admins): shows a contact, or checks a change and stores it only once the caller said
@@ -1372,10 +1498,14 @@ class Brain:
             if busy:
                 return f"Not possible now: an open planned call needs this contact ({busy})."
         pending = counters.setdefault("contact_confirm", {})
-        key = json.dumps([action, target["id"] if target else "", other["id"] if other else "",
-                          {k: v for k, v in (wanted or {}).items() if k not in ("id", "added")}], sort_keys=True)
-        if data.get("confirmed") and key in pending and web_mod.caller_spoke_since(messages, pending[key]):
-            del pending[key]
+        # the read-back under a short key (#123); a yes counts for exactly what was read back: the contact as it is
+        # now and the change, so a changed number or a contact changed meanwhile needs a new read-back
+        key = json.dumps([action, target["id"] if target else " ".join(name.casefold().split()),
+                          other["id"] if other else ""])
+        essence = json.dumps([target, other, {k: v for k, v in (wanted or {}).items() if k not in ("id", "added")}],
+                             sort_keys=True, ensure_ascii=False)
+        state, wanted = self._yes(pending, key, essence, wanted, messages, bool(data.get("confirmed")))
+        if state == "go":
             if action == "delete":
                 why = store.delete(target["id"])
                 return f"Not deleted: {why}." if why else f"Deleted {target['name']}. Tell the caller briefly."
@@ -1387,7 +1517,7 @@ class Brain:
             if errors:
                 return "Not stored: " + contacts_mod.problems(errors, wanted.get("numbers")) + "."
             return f"Stored: {contacts_mod.describe(stored, lang)}. Tell the caller briefly; it applies at once."
-        pending[key] = len(messages)
+        log.info("contact_edit %s %s not done yet: %s", action, target["id"] if target else "(new)", state)
         if action == "delete":
             what = f"delete the contact {target['name']} ({contacts_mod.describe(target, lang)})"
         elif action == "merge":
@@ -1396,8 +1526,8 @@ class Brain:
         else:
             what = ("add the contact " if action == "add" else "change the contact to ") + \
                 contacts_mod.describe(wanted, lang)
-        return (f"Checked, NOT stored yet. Read it back briefly: you will {what}. Only after a yes, call "
-                "contact_edit again with the same values and confirmed=true. Read numbers digit by digit.")
+        return self._not_yet(state, "contact_edit", f"Read it back briefly: you will {what}. Read numbers digit by "
+                             "digit.", "stored")
 
     @staticmethod
     def _repair(messages: list):
@@ -1671,6 +1801,7 @@ class Brain:
                            else self._contact_edit(b, tools, messages, counters) if b.name == "contact_edit"
                            else self._task_edit(b, tools, messages, counters, call) if b.name == "task_edit"
                            else self._skill_edit(b, tools, messages, counters, call) if b.name == "skill_edit"
+                           else self._note_edit(b, tools, messages, counters) if b.name == "note_edit"
                            else self._run_tool(b, tools, access, counters, call))
                     if after_tool is not None:
                         after_tool(b.name, time.monotonic() - t0)

@@ -52,7 +52,39 @@ def test_confirmed_without_a_read_back_stores_nothing(brain):
     _, fake, _ = run(brain, {"text": "Speicher Willi", "user_name": "Jan"},
                      message(edit(action="add", name="Willi", add_numbers=[{"number": "0170777"}], confirmed=True),
                              stop="tool_use"), message("Soll ich?"), callers=PEOPLE)
-    assert "NOT stored yet" in tool_result(fake, "e1") and brain.contacts.by_name("Willi") is None
+    out = tool_result(fake, "e1")
+    assert out.startswith("Not stored: the phone system had not read this back") and "Willi" in out
+    assert "Do not call contact_edit again before the caller has answered" in out
+    assert brain.contacts.by_name("Willi") is None
+
+
+def test_a_yes_before_the_first_call_needs_one_more_question(brain):
+    """#123: Claudine read the contact back on her own and called contact_edit only after the yes: one more question,
+    then the next yes stores it."""
+    store = assist.Conversations()
+    first = {"action": "add", "name": "Willi", "add_numbers": [{"number": "0170777"}]}
+    events, fake, _ = run(brain, {"text": "Ja, speicher Willi", "user_name": "Jan"},
+                          message(edit(**first, confirmed=True), stop="tool_use"),
+                          message(edit("e2", **first, confirmed=True), stop="tool_use"), message("Soll ich?"),
+                          store=store, callers=PEOPLE)
+    assert tool_result(fake, "e2").startswith("Not stored: this was read back, but the caller has not answered")
+    assert brain.contacts.by_name("Willi") is None
+    _, fake, _ = run(brain, {"text": "Ja", "conversation_id": events[0]["conversation_id"], "user_name": "Jan"},
+                     message(edit("e3", **first, confirmed=True), stop="tool_use"),
+                     message("Erledigt."), store=store, callers=PEOPLE)
+    assert tool_result(fake, "e3").startswith("Stored: Willi")
+
+
+def test_a_different_number_after_the_yes_is_read_back_again(brain):
+    store = assist.Conversations()
+    first = {"action": "add", "name": "Willi", "add_numbers": [{"number": "0170777"}]}
+    events, fake, _ = run(brain, {"text": "Speicher Willi", "user_name": "Jan"},
+                          message(edit(**first), stop="tool_use"), message("Soll ich?"), store=store, callers=PEOPLE)
+    _, fake, _ = run(brain, {"text": "Ja", "conversation_id": events[0]["conversation_id"], "user_name": "Jan"},
+                     message(edit("e2", **{**first, "add_numbers": [{"number": "0170778"}]}, confirmed=True),
+                             stop="tool_use"), message("Moment."), store=store, callers=PEOPLE)
+    assert tool_result(fake, "e2").startswith("Not stored: this differs from what was read back")
+    assert brain.contacts.by_name("Willi") is None
 
 
 def test_a_new_office_number_replaces_the_old_one_and_show(brain):
