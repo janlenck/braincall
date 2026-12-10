@@ -123,8 +123,10 @@ machine automation log today?" or "When was the alarm logged?" (tool `ha_logbook
 time, entity or words of the text and reads out time, name and text, newest first, with what caused them. A whole
 day is condensed: state changes without a text are only counted unless you ask for them, and with many entries she
 says the newest and that there are more. Any automation or integration can write to the logbook, so `read` does not
-include it, and in Brain Assist an admin on a device without `admin` does not get it either. The texts are not
-written to the add-on log.
+include it, and in Brain Assist an admin on a device without `admin` does not get it either. After the logbook was
+read, she asks for a yes before switching anything, as after a web lookup. The texts are not written to the add-on
+log: answers and the summary of such a conversation show there only by their length (in full only at log level
+`debug`).
 
 ## Automations
 

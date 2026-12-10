@@ -134,3 +134,13 @@ def test_texts_are_not_logged(make_ha, caplog):
     caplog.set_level("DEBUG", logger="ha")
     make_ha(DAY).logbook(start="2025-10-05")
     assert "Wäsche" not in caplog.text and "Post ist da" not in caplog.text
+
+
+def test_state_changes_counted_per_entity_even_with_the_same_name(make_ha):
+    rows = [{"when": utc("2025-10-05T06:00:00"), "name": "Bewegung", "entity_id": "binary_sensor.flur", "state": "on"},
+            {"when": utc("2025-10-05T06:01:00"), "name": "Bewegung", "entity_id": "binary_sensor.flur", "state": "off"},
+            {"when": utc("2025-10-05T07:00:00"), "name": "Bewegung", "entity_id": "binary_sensor.bad", "state": "on"},
+            {"when": utc("2025-10-05T08:00:00"), "name": "Tür", "entity_id": "binary_sensor.tur", "state": "on"}]
+    changes = json.loads(make_ha(rows).logbook(start="2025-10-05"))["state_changes"]
+    assert changes["count"] == 4
+    assert changes["by_entity"] == {"Bewegung (binary_sensor.flur)": 2, "Bewegung (binary_sensor.bad)": 1, "Tür": 1}

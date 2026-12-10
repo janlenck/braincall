@@ -1221,3 +1221,26 @@ def test_a_turn_that_does_not_end_is_cut_off_after_the_limit(caplog):
     assert frames == [] and not s.alive() and s.limit_reached
     assert s.transcript == ["[Call cut off by the phone system: maximum length (1 min) passed]"]
     assert any("cutting the call off" in r.getMessage() for r in caplog.records)
+
+
+def test_answers_after_the_logbook_are_not_logged_at_info(caplog):
+    """#124: once ha_logbook ran, the spoken answers show at info only by their length (the text at debug)."""
+    def before(ctx):
+        ctx.say("Das Licht ist an.")
+        return False
+
+    def after(ctx):
+        s._after_tool("ha_logbook", 0.1)
+        ctx.say("Post ist da, um zwölf Uhr.")
+        return False
+
+    s = make(FakeBrain(before, after))
+    with caplog.at_level(logging.INFO, logger="session"):
+        s._answer([{"role": "user", "content": "Licht?"}], [])
+        s.wait_spoken()
+        s._answer([{"role": "user", "content": "Logbuch?"}], [])
+        s.wait_spoken()
+    infos = " ".join(r.getMessage() for r in caplog.records if r.levelname == "INFO")
+    assert "Das Licht ist an." in infos
+    assert "Post ist da" not in infos and "characters after the logbook" in infos
+    assert any("Post ist da" in t for t in s.transcript)  # the summary for the admin still has it

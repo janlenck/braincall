@@ -418,5 +418,8 @@ def _turn(brain, cfg, conv: Conversation, person: dict, req: dict, lang: str, wh
         answer = "".join(said).strip()
         if answer:
             conv.transcript.append(f"{assistant}: {answer}")
-        log.info("%s: %s", assistant, answer)
+        sensitive = rights.read_admin_only(conv.messages)  # the logbook (#124): the answer at info only by its length
+        log.info("%s: %s", assistant, rights.loggable(answer, sensitive))
+        if sensitive:
+            log.debug("%s: %s", assistant, answer)
         emit({"type": "end", "conversation_id": conv.id, "continue_conversation": asks(answer)})

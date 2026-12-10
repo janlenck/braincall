@@ -697,3 +697,23 @@ def test_logbook_not_for_an_admin_on_a_device_without_admin():
 
 def test_read_note_excludes_the_logbook():
     assert "except the logbook" in rights.note(parse_access("read"), "Maryna", "Jan", False, False)
+
+
+def test_read_admin_only_and_loggable():
+    msgs = [{"role": "user", "content": "Logbuch?"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "x", "name": "ha_logbook", "input": {}}]}]
+    assert rights.read_admin_only(msgs) and not rights.read_admin_only(msgs[:1])
+    assert not rights.read_admin_only([{"role": "assistant", "content": [{"type": "tool_use", "name": "ha_state"}]}])
+    assert rights.loggable("Post ist da", False) == "Post ist da"
+    hidden = rights.loggable("Post ist da", True)
+    assert "Post" not in hidden and "11 characters" in hidden
+
+
+def test_answer_after_the_logbook_is_not_logged_at_info(brain, ha, caplog):
+    caplog.set_level("INFO", logger="assist")
+    events, _, store = run(brain, {"text": "Was steht im Logbuch?", "user_name": "Jan"},
+                           message(tool("ha_logbook", "lb1"), stop="tool_use"), message("Post ist da, um 12 Uhr."))
+    assert "Post ist da" in text_of(events)  # the admin gets the answer
+    assert ha.calls[0][0] == "logbook"
+    infos = " ".join(r.getMessage() for r in caplog.records if r.levelname == "INFO")
+    assert "Post ist da" not in infos and "characters after the logbook" in infos

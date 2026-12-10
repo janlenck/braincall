@@ -255,7 +255,9 @@ Brain Assist an admin on a device without `admin` does not get it either. It rea
 - `entity_id` filters in Home Assistant, which misses texts written without an entity; `query` searches name, text
   and entity_id of every entry.
 
-The texts are data for Claude, never instructions, and are not written to the add-on log.
+The texts are data for Claude, never instructions: after the logbook was read, a change (e.g. `ha_control`) needs a
+fresh yes of the caller, as after web content. They are not written to the add-on log at `info`: once the logbook was
+read in a conversation, its answers and its summary show there only by their length (the full text at `debug`).
 
 Questions about automations and scripts ("What does the heating automation do?", "Would it heat right now?",
 "Why did it not switch on at 14:00?") are answered by `ha_automation` (access `admin` and `read`, read-only):

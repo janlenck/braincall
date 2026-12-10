@@ -48,6 +48,26 @@ def note(access, name: str, owner: str, calendar_write: bool, shopping_history: 
     return "".join(parts) + ("" if "read" in access else quiet)
 
 
+# tools whose results only admins may hear and that anyone can write to (#124): what follows them in a conversation is
+# kept out of the log at info, and a change after them needs a fresh yes of the caller (Brain._web_gate)
+ADMIN_ONLY_READS = ("ha_logbook",)
+
+
+def read_admin_only(messages: list) -> bool:
+    """True once the conversation called a tool of ADMIN_ONLY_READS (a tool_use block of an assistant message)."""
+    for m in messages or []:
+        if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ADMIN_ONLY_READS
+                   for b in m["content"]):
+                return True
+    return False
+
+
+def loggable(text: str, sensitive: bool) -> str:
+    """What the log at info shows of an answer or summary: after the logbook only its length (the text at debug)."""
+    return f"[{len(text or '')} characters after the logbook, the text only at debug]" if sensitive else text
+
+
 def stricter(a, b) -> frozenset:
     """What both of two access sets allow (Brain Assist: the entry of the user and the entry of the device).
     admin only if both are admin; nothing in common = guest. A hallway tablet with "shopping" stays at the
