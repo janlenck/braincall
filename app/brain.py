@@ -1365,7 +1365,7 @@ class Brain:
         key = json.dumps(["save", wanted["path"]])
         if key not in pending:
             key = next((k for k, p in pending.items() if json.loads(k)[0] == "save"
-                        and skills_mod.slug(p["item"]["name"]) == skills_mod.slug(wanted["name"])), key)
+                        and skills_mod.same_name(p["item"]["name"], wanted["name"])), key)
         state, item = self._yes(pending, key, skills_mod.essence(wanted), wanted, messages, confirmed)
         if state == "go":
             try:

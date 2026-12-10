@@ -485,6 +485,28 @@ def test_essence_ignores_wording_but_not_values():
         assert skills_mod.essence({**base, "steps": steps}) != skills_mod.essence(base)
 
 
+def test_essence_compares_numbers_by_value():
+    base = {"steps": "climate.wohnzimmer auf 21 °C", "entities": ["climate.wohnzimmer"], "confirm": False}
+    for steps in ("climate.wohnzimmer auf 21.0 °C", "climate.wohnzimmer auf 21,00 °C"):
+        assert skills_mod.essence({**base, "steps": steps}) == skills_mod.essence(base)
+    assert skills_mod.essence({**base, "steps": "climate.wohnzimmer auf 21.5 °C"}) != skills_mod.essence(base)
+
+
+def test_two_long_names_with_the_same_beginning_are_two_skills(brain, store):
+    """slug() is cut at 50 characters: a pending read-back is matched by the full name (Copilot on #125)."""
+    prefix = "Wallbox im Carport für das Elektroauto einschalten und "
+    first = {**TEACH, "name": prefix + "vorher fragen", "file": "charge-car-ask"}
+    second = {**TEACH, "name": prefix + "nicht fragen", "file": "charge-car-now"}
+    assert skills_mod.slug(first["name"]) == skills_mod.slug(second["name"])
+    counters = {}
+    msgs, _ = run(brain, message(tool("skill_edit", **first), stop="tool_use"), message("So?"), counters=counters)
+    msgs.append({"role": "user", "content": "Ja"})
+    run(brain, message(tool("skill_edit", **second, confirmed=True), stop="tool_use"), message("…"),
+        messages=msgs, counters=counters)
+    assert result(msgs).startswith("Not stored: the phone system had not read this back")
+    assert store.list("skills") == []
+
+
 def test_forget_confirmed_without_a_read_back_asks_once_more(brain, store):
     store.write("skills/heizung-an.md", HEIZUNG, brainmemory.NEW)
     counters = {}

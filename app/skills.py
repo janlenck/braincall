@@ -150,6 +150,16 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 _QUOTED = re.compile(r'"([^"\n]{1,80})"|„([^“”"\n]{1,80})[“”"]|“([^”\n]{1,80})”|»([^«\n]{1,80})«')
 
 
+def _number(text: str) -> str:
+    """A number as compared: 21, 21.0 and 21,00 are the same value."""
+    return f"{float(text.replace(',', '.')):f}".rstrip("0").rstrip(".")
+
+
+def same_name(a: str, b: str) -> bool:
+    """The same skill name, compared in full like Skills.preview (slug() is cut at 50 characters)."""
+    return _fold(a) == _fold(b)
+
+
 def essence(wanted: dict) -> list:
     """What a yes to a read-back skill is given to (#123): its entities (as checked, services left out), the numbers
     and quoted values in its steps and whether to ask first. The wording of the description, the aliases and the
@@ -159,7 +169,7 @@ def essence(wanted: dict) -> list:
     steps = str(wanted.get("steps") or "").casefold()
     ids = sorted({e.casefold() for e in wanted.get("entities") or []})
     rest = _LIST_MARK.sub(" ", ENTITY.sub(" ", steps))  # "1." of a numbered list and digits in ids are no values
-    numbers = sorted({n.replace(",", ".") for n in _NUMBER.findall(rest)})
+    numbers = sorted({_number(n) for n in _NUMBER.findall(rest)})
     quoted = sorted({_fold(next(g for g in m.groups() if g)) for m in _QUOTED.finditer(steps)})
     return [ids, numbers, quoted, bool(wanted.get("confirm"))]
 

@@ -25,9 +25,14 @@ MAX_NOTE = 300       # characters per note
 MAX_NOTES = 40       # notes per file
 MAX_PROMPT = 3000    # characters of one file in the system prompt
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+_MONTHS = (r"(?:jan(?:uar|uary)?|jänner|feb(?:ruar|ruary)?|märz|mar(?:ch)?|apr(?:il)?|mai|may|jun[ie]?|jul[iy]?"
+           r"|aug(?:ust)?|sep(?:t|tember)?|okt(?:ober)?|oct(?:ober)?|nov(?:ember)?|dez(?:ember)?|dec(?:ember)?)\b")
 _PERSONAL = (re.compile(r"\+?\d[\d ()/.\-]{5,}\d"),          # a phone number or a long number
              re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),         # a mail address
-             re.compile(r"\b\d{1,2}\.\s?\d{1,2}\.(?:\s?\d{2,4})?"))  # a date such as a birthday
+             re.compile(r"\b\d{1,2}\.\s?\d{1,2}\.(?:\s?\d{2,4})?"),  # a date such as a birthday: 3.5.
+             re.compile(r"\b\d{1,2}(?:\.|st|nd|rd|th)?\s*(?:of\s+)?" + _MONTHS                # 3. Mai, 3rd of May
+                        + r"|" + _MONTHS + r"\s*\d{1,2}\b", re.I),                              # May 3
+             re.compile(r"geburtstag|birthday|jahrestag|anniversary|день народження", re.I))
 
 
 def _fold(text: str) -> str:
@@ -148,8 +153,8 @@ class Notes:
                 return None, f"Too long: one short sentence per note (at most {MAX_NOTE} characters)."
             if kind == "preference" and any(p.search(note) for p in _PERSONAL):
                 return None, ("Not stored: a preference goes into every conversation, also with guests, so it must "
-                              "hold nothing personal (no numbers, mail addresses or dates). Store it as kind fact, "
-                              "which only admins hear.")
+                              "hold nothing personal (no numbers, mail addresses, dates or birthdays). Store it as "
+                              "kind fact, which only admins hear.")
             if any(_fold(n) == _fold(note) for n in notes):
                 return None, "That is already noted."
             if len(notes) >= MAX_NOTES:

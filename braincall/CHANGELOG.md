@@ -18,9 +18,10 @@ Fixed: a skill taught on the phone was not stored after the yes; new: general no
 - `contact_edit` confirms the same way (short key, what was read back is stored, the same messages)
 - New: general notes. An admin can tell Claudine on the phone or in Brain Assist to remember something general, add to
   it, have it read out or removed (`note_edit`, after a read-back and a yes). `preferences.md`, how she talks, goes into
-  the system prompt of every conversation, for everyone, so it holds nothing personal (numbers, mail addresses and
-  dates are refused). `profile.md`, other facts, reaches admins only until the access per path of #111. Same format as
-  the Brain Memory store, nothing to migrate. Notes never grant rights or override the rules of the phone system
+  the system prompt of every conversation, for everyone, so it holds nothing personal (numbers, mail addresses, dates
+  and birthdays are refused, also spoken as "3. Mai"). `profile.md`, other facts, reaches admins only until the access
+  per path of #111. Same format as the Brain Memory store, nothing to migrate. Notes never grant rights or override the
+  rules of the phone system
 
 ## 1.22.4
 

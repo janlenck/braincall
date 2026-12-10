@@ -525,7 +525,7 @@ has to be migrated:
 
 - **`preferences.md`:** how Claudine talks. In the system prompt of every conversation, on the phone and in Brain
   Assist, for everyone, guests too: it applies from the next call or message on. Guests hear the result, so nothing
-  personal goes in: a preference with a phone number, mail address or date is refused (store it as a fact).
+  personal goes in: a preference with a phone number, mail address, date (also "3. Mai") or birthday is refused (store it as a fact).
 - **`profile.md`:** general facts ("Der Müll wird dienstags abgeholt"). In the system prompt for admins only, until
   #111 brings the access per path.
 - **Only `admin` writes**, with a short read-back and a yes, checked in code like `skill_edit` (`note_edit`, actions

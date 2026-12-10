@@ -290,7 +290,7 @@ Assist, after a read-back and a yes: "Merk dir: sprich alle mit Du an", "Was has
 "Vergiss das mit dem Du".
 
 - **How the assistant talks** (`preferences.md`) applies in every conversation from the next one on, for everyone,
-  guests too. So nothing personal goes in there: numbers, mail addresses and dates are refused.
+  guests too. So nothing personal goes in there: numbers, mail addresses, dates and birthdays are refused.
 - **Other facts** ("Der Müll wird dienstags abgeholt", `profile.md`) only administrators hear.
 - Notes never grant rights and never override the rules of the phone system.
 

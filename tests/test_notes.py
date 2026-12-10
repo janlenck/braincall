@@ -139,11 +139,19 @@ def test_only_admins_change_notes(brain, store):
 
 
 @pytest.mark.parametrize("text", ["Jans Nummer ist 0151 1234567", "Schreib an jan@example.org",
-                                  "Marynas Geburtstag ist am 3.5."])
+                                  "Marynas Geburtstag ist am 3.5.", "Gratuliere Maryna am 3. Mai",
+                                  "Remember Olena on May 3", "Say happy birthday to Mark", "Am 12 Dezember: Jahrestag"])
 def test_a_preference_holds_nothing_personal(brain, store, text):
     msgs, _ = run(brain, message(note_edit(action="add", kind="preference", text=text), stop="tool_use"),
                   message("…"))
     assert "nothing personal" in result(msgs) and store.read("preferences.md") is None
+
+
+@pytest.mark.parametrize("text", ["Antworte in höchstens 2 Sätzen", "Sag 21 Grad statt 21,0 Grad",
+                                  "Sprich im Mai und Juni über den Garten", "You may use first names"])
+def test_ordinary_preferences_are_not_taken_for_dates(store, text):
+    wanted, why = notes_mod.Notes(store).preview("preference", "add", text)
+    assert wanted is not None, why
 
 
 def test_a_file_written_by_hand_and_the_prompt_limit(store):
