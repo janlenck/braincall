@@ -393,6 +393,111 @@ def test_a_change_meanwhile_is_not_overwritten(brain, store):
     assert store.read("skills/heizung-an.md")[0].endswith("3. fertig\n")
 
 
+# ---------------------------------------------------------------- #123: stored after one yes
+def test_a_yes_before_the_first_call_needs_one_more_question(brain, store, caplog):
+    """Loop 1 of #123: Claudine read the skill back on her own and called skill_edit only after the yes. That yes does
+    not count; she is told what is missing, and a second try in the same turn changes nothing. The next yes stores."""
+    counters = {}
+    msgs = [{"role": "user", "content": "Merk dir: Auto laden heißt Wallbox an"},
+            {"role": "assistant", "content": "Auto laden: switch.wallbox einschalten. Soll ich das so merken?"},
+            {"role": "user", "content": "Ja."}]
+    with caplog.at_level("INFO", logger="brain"):
+        run(brain, message(tool("skill_edit", **TEACH, confirmed=True), stop="tool_use"),
+            message(tool("skill_edit", "t2", **TEACH, confirmed=True), stop="tool_use"),
+            message("Also: Auto laden schaltet die Wallbox ein. Soll ich das so merken?"),
+            messages=msgs, counters=counters)
+    results = [b["content"] for m in msgs if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result"]
+    assert results[0].startswith("Not stored: the phone system had not read this back with you yet")
+    assert "the name “Auto laden”" in results[0] and "Do not call skill_edit again before the caller" in results[0]
+    assert results[1].startswith("Not stored: this was read back, but the caller has not answered yet")
+    assert store.list("skills") == []
+    # the refusals are logged at info with their reason, without the content of the skill
+    assert "Skill skills/charge-car.md not stored yet: early" in caplog.text
+    assert "Skill skills/charge-car.md not stored yet: waiting" in caplog.text
+    assert "einschalten" not in caplog.text
+    msgs.append({"role": "user", "content": "Ja, genau."})
+    run(brain, message(tool("skill_edit", "t3", **TEACH, confirmed=True), stop="tool_use"), message("Gemerkt."),
+        messages=msgs, counters=counters)
+    assert result(msgs).startswith("Stored: the skill “Auto laden”")
+    assert store.list("skills") == ["skills/charge-car.md"]
+
+
+def test_the_confirming_call_may_word_it_differently(brain, store):
+    """Loop 2 of #123: the confirming call words description, aliases and steps differently and chooses another file
+    name: what was read back is stored."""
+    counters = {}
+    msgs, _ = run(brain, message(tool("skill_edit", **TEACH), stop="tool_use"), message("So?"), counters=counters)
+    msgs.append({"role": "user", "content": "Ja"})
+    reworded = {**TEACH, "file": "car-charging", "description": "Lädt das Auto", "aliases": ["Auto laden bitte"],
+                "steps": "1. Die Wallbox switch.wallbox einschalten (switch.turn_on)"}
+    run(brain, message(tool("skill_edit", **reworded, confirmed=True), stop="tool_use"), message("Gemerkt."),
+        messages=msgs, counters=counters)
+    assert result(msgs).startswith("Stored: the skill “Auto laden”")
+    assert store.list("skills") == ["skills/charge-car.md"]
+    meta, body = skills_mod.parse(store.read("skills/charge-car.md")[0])
+    assert meta["description"] == "Wallbox einschalten" and body == "switch.wallbox einschalten"
+    assert meta["aliases"] == ["Wallbox an", "charge the car"]
+
+
+def test_a_preview_again_after_the_yes_does_not_start_over(brain, store):
+    """After the yes Claudine checks the same skill once more without confirmed: the yes still counts."""
+    counters = {}
+    msgs, _ = run(brain, message(tool("skill_edit", **TEACH), stop="tool_use"), message("So?"), counters=counters)
+    msgs.append({"role": "user", "content": "Ja"})
+    run(brain, message(tool("skill_edit", "t2", **TEACH), stop="tool_use"),
+        message(tool("skill_edit", "t3", **TEACH, confirmed=True), stop="tool_use"), message("Gemerkt."),
+        messages=msgs, counters=counters)
+    assert result(msgs).startswith("Stored: the skill “Auto laden”")
+
+
+@pytest.mark.parametrize("other", [
+    {"steps": "climate.wohnzimmer auf 23 °C"},                       # another value
+    {"steps": "climate.wohnzimmer auf 22 °C, switch.wallbox an"},   # another device
+    {"confirm": True},                                              # ask first, or not
+])
+def test_a_different_value_needs_a_new_read_back(brain, store, other):
+    store.write("skills/heizung-an.md", HEIZUNG, brainmemory.NEW)
+    counters = {}
+    change = {"action": "save", "name": "Heizung an", "steps": "climate.wohnzimmer auf 22 °C"}
+    msgs, _ = run(brain, message(tool("skill_edit", **change), stop="tool_use"), message("Ok?"), counters=counters)
+    msgs.append({"role": "user", "content": "Ja"})
+    run(brain, message(tool("skill_edit", **{**change, **other}, confirmed=True), stop="tool_use"), message("Moment."),
+        messages=msgs, counters=counters)
+    assert result(msgs).startswith("Not stored: this differs from what was read back")
+    assert store.read("skills/heizung-an.md")[0] == HEIZUNG
+    msgs.append({"role": "user", "content": "Ja, so."})
+    run(brain, message(tool("skill_edit", **{**change, **other}, confirmed=True), stop="tool_use"), message("Ok."),
+        messages=msgs, counters=counters)
+    assert result(msgs).startswith("Stored")
+    meta, body = skills_mod.parse(store.read("skills/heizung-an.md")[0])
+    assert body == other.get("steps", change["steps"]) and meta["confirm"] is other.get("confirm", False)
+
+
+def test_essence_ignores_wording_but_not_values():
+    base = {"steps": "1. select.wp_betriebsart auf \"Heizen\"\n2. climate.wohnzimmer auf 21 °C",
+            "entities": ["select.wp_betriebsart", "climate.wohnzimmer"], "confirm": False}
+    same = {**base, "steps": "Erst select.wp_betriebsart auf „Heizen“ (select.select_option), dann climate.wohnzimmer "
+                             "auf 21 Grad"}
+    assert skills_mod.essence(base) == skills_mod.essence(same)
+    for steps in ("1. select.wp_betriebsart auf \"Kühlen\"\n2. climate.wohnzimmer auf 21 °C",
+                  "1. select.wp_betriebsart auf \"Heizen\"\n2. climate.wohnzimmer auf 21,5 °C"):
+        assert skills_mod.essence({**base, "steps": steps}) != skills_mod.essence(base)
+
+
+def test_forget_confirmed_without_a_read_back_asks_once_more(brain, store):
+    store.write("skills/heizung-an.md", HEIZUNG, brainmemory.NEW)
+    counters = {}
+    forget = {"action": "forget", "name": "Heizung an", "confirmed": True}
+    msgs, _ = run(brain, message(tool("skill_edit", **forget), stop="tool_use"), message("Wirklich?"),
+                  messages=[{"role": "user", "content": "Ja, vergiss Heizung an"}], counters=counters)
+    assert result(msgs).startswith("Not forgotten: the phone system had not read this back")
+    msgs.append({"role": "user", "content": "Ja."})
+    run(brain, message(tool("skill_edit", **forget), stop="tool_use"), message("Weg."), messages=msgs,
+        counters=counters)
+    assert result(msgs).startswith("Forgotten: Heizung an") and store.list("skills") == []
+
+
 # ---------------------------------------------------------------- taught on the phone, used in Brain Assist
 def test_taught_on_the_phone_is_used_in_assist_at_once(brain, store):
     counters = {}

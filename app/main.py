@@ -45,6 +45,7 @@ import fritz_sip  # noqa: E402
 import logfilter  # noqa: E402
 import memory  # noqa: E402
 import models  # noqa: E402
+import notes  # noqa: E402
 import phrases  # noqa: E402
 import rhythm  # noqa: E402
 import shopping  # noqa: E402
@@ -102,6 +103,7 @@ brain.inbox = owner_inbox
 # the skill memory (#106) in the Brain Memory store (#111): /data/memory in the add-on, next to the logs otherwise
 memory_store = brainmemory.Store(Path(cfg.data_dir) / "memory")
 brain.skills = skills.Skills(memory_store, ha, cfg)
+brain.notes = notes.Notes(memory_store)  # preferences and general notes (#123), same store
 task_store = tasks.TaskStore(_LOGDIR / "tasks.json", cfg) if cfg.tasks and PHONE else None
 brain.tasks = task_store
 
@@ -502,13 +504,13 @@ def after_call(answered: bool, number: str, started: float, ended: float, sessio
                     log.exception("Saving the summary in %s failed", calls.path)
         report(answered, number, started, session, message, caller, summary, ended)
         if inbound and session and access == GUEST and session.transcript:
-            notes = _LOGDIR / "call-notes.txt"
-            with open(notes, "a", encoding="utf-8") as f:
+            note_file = _LOGDIR / "call-notes.txt"
+            with open(note_file, "a", encoding="utf-8") as f:
                 f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M}  from {number or 'withheld'} ===\n")
                 f.write("\n".join(session.transcript) + "\n")
                 if summary:
                     f.write(f"Summary: {summary}\n")
-            log.info("Call note saved: %s", notes)
+            log.info("Call note saved: %s", note_file)
     except Exception:  # noqa: BLE001
         log.exception("After-call handling failed")
 

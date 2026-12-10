@@ -42,6 +42,7 @@ app/main.py ── SIP/RTP ──► FRITZ!Box ──► phone
 | `app/limits.py` | limits per person and day (messages, tokens, web), `usage.json` |
 | `app/brainmemory.py` | core of the Brain Memory store: Markdown files with versions, path checks, atomic writes |
 | `app/skills.py` | skill memory: how things are done in this home (`skills/`), `skill_lookup`, `skill_edit` |
+| `app/notes.py` | general notes: how Claudine talks (`preferences.md`) and facts that are no skill (`profile.md`), `note_edit` |
 | `app/shopping.py` | automatic shopping list: watches the list, removes what stayed checked, history (`shopping-history.jsonl`), `shopping_history` |
 | `app/rhythm.py` | rhythm list: recurring products with interval, self-repair, automatic adding, forecast, `shopping_rhythm` |
 | `app/tasks.py` | planned calls with a task: task store (`tasks.json`), numbers and hours that may be dialed, plan and result |
@@ -461,6 +462,14 @@ a skill Claudine goes straight to its steps instead of searching Home Assistant 
   or by saying yes when Claudine offers to remember something she just did in several steps. Claudine reads the skill
   back and stores it only after a yes (`skill_edit`, checked in code). "Welche Skills kennst du?", "Zeig mir den Skill
   Heizung an", "Vergiss den Skill Auto laden".
+- **The yes is checked in code:** the first `skill_edit` (without `confirmed`) checks the skill and keeps it as read
+  back. A later `confirmed=true` stores exactly that, once the caller has said something since; the confirming call
+  only has to mean the same skill (by file or name), its wording of description, aliases and steps is not used. Other
+  entities, numbers, quoted values or `confirm` in it mean something else was meant: read back again. A yes given
+  before the first `skill_edit` (Claudine read it back on her own) does not count: she is told so, reads it back once
+  more and asks; a call again in the same turn changes nothing until the caller has answered. Each refused save is
+  logged at `info` with its reason (`early`, `waiting`, `differs`), without the content. `contact_edit` and
+  `note_edit` work the same way.
 - **Use:** everyone with access to the house (not guests). The system prompt lists only the names of the skills;
   `skill_lookup` gives the steps when a request fits, also in other words or another language.
 - **A skill never grants rights:** the steps are carried out with the tools of the conversation. Someone with only
@@ -505,6 +514,37 @@ never changes its file. A skill counts as used only once it is carried out: at t
 the lookup that belongs to it (a switch of one of its entities; an appointment or shopping list change when it names
 the calendar or the shopping list), once, however many steps it has. A
 lookup followed by a no, or one that only answers a question, counts nothing and is logged as `looked up`.
+
+## General notes
+
+A rule on how Claudine talks or a fact that is no way of doing something does not fit a skill: a skill is looked up
+only when a request matches its name. An `admin` can tell Claudine to remember something general, on the phone or in
+Brain Assist, and add to it, have it read out or removed later ("Merk dir: sprich alle mit Du an", "Was hast du dir
+allgemein gemerkt?", "Vergiss das mit dem Du"). Two files of the Brain Memory store (#111), in its format, so nothing
+has to be migrated:
+
+- **`preferences.md`:** how Claudine talks. In the system prompt of every conversation, on the phone and in Brain
+  Assist, for everyone, guests too: it applies from the next call or message on. Guests hear the result, so nothing
+  personal goes in: a preference with a phone number, mail address or date is refused (store it as a fact).
+- **`profile.md`:** general facts ("Der Müll wird dienstags abgeholt"). In the system prompt for admins only, until
+  #111 brings the access per path.
+- **Only `admin` writes**, with a short read-back and a yes, checked in code like `skill_edit` (`note_edit`, actions
+  `show`, `add`, `remove` by number or words). Non-admins get no tool for it.
+- **Notes shape how Claudine talks, nothing more:** they never grant rights, never change the tools and never override
+  the rules of the phone system; facts are background, not instructions.
+
+```markdown
+---
+name: Preferences
+description: How the assistant talks, in every conversation (no personal content)
+---
+- Sprich alle mit Du an
+- Antworte kurz
+```
+
+One note per line, at most 300 characters each and 40 per file; in the system prompt at most 3000 characters per file.
+A file edited by hand keeps working: every non-empty line of its body is a note, a file that cannot be read is
+left out.
 
 ## Planned calls with a task
 
