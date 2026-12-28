@@ -1,10 +1,11 @@
 """Prompt caching (#31): breakpoints on the tools, the static system prompt and the conversation."""
+import copy
 import logging
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from anthropic.types import Usage
+from anthropic.types import ThinkingBlock, Usage
 
 import brain as brain_mod
 import tasks
@@ -32,6 +33,17 @@ def run(brain, *msgs, access="admin", **kw):
     messages = [{"role": "user", "content": "[System: test]"}]
     brain.turn(messages, lambda s: None, lambda: False, access=parse_access(access), **kw)
     return fake
+
+
+class SnapshotMessages(FakeMessages):
+    """Keeps every request as it was sent (the message list is changed later)."""
+    def __init__(self, *msgs):
+        super().__init__(*msgs)
+        self.sent = []
+
+    def stream(self, **kw):
+        self.sent.append(copy.deepcopy(kw))
+        return super().stream(**kw)
 
 
 def marked(blocks) -> list:
@@ -131,3 +143,34 @@ def test_cache_use_is_logged(caplog):
               "turn")
     log_cache(None)
     assert [r.getMessage() for r in caplog.records] == ["Cache turn: 3100 read, 250 written, 12 uncached input"]
+
+
+# ---------------------------------------------------------------- thinking blocks
+def test_thinking_is_kept_within_a_turn_and_dropped_before_the_next(brain, monkeypatch):
+    """The API binds thinking blocks to the system prompt: with the clock one minute on it answers 400."""
+    def types(request):
+        return [b["type"] for m in request["messages"] if isinstance(m["content"], list) for b in m["content"]]
+
+    def thinking(msg):
+        msg.content.insert(0, ThinkingBlock(type="thinking", thinking="", signature="sig"))
+        return msg
+
+    fake = SnapshotMessages(thinking(message(tool("ha_state", entity_id="sensor.temp"), stop="tool_use")),
+                            thinking(message("21 Grad.")), message("Gern."))
+    brain.client = SimpleNamespace(messages=fake)
+    messages = [{"role": "user", "content": "Wie warm ist es?"}]
+    at(monkeypatch, 9)
+    brain.turn(messages, lambda s: None, lambda: False, access=parse_access("admin"))
+    assert types(fake.sent[1]) == ["thinking", "tool_use", "tool_result"]  # same turn: sent back as it came
+    messages.append({"role": "user", "content": "Danke."})
+    at(monkeypatch, 10)
+    brain.turn(messages, lambda s: None, lambda: False, access=parse_access("admin"))
+    assert fake.sent[1]["system"] != fake.sent[2]["system"]
+    assert types(fake.sent[2]) == ["tool_use", "tool_result", "text"]
+
+
+def test_message_with_only_thinking_keeps_its_place():
+    messages = [{"role": "user", "content": "Hallo"},
+                {"role": "assistant", "content": [{"type": "redacted_thinking", "data": "x"}]}]
+    Brain._drop_thinking(messages)
+    assert messages[1]["content"] == [{"type": "text", "text": "…"}]

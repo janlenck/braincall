@@ -1596,6 +1596,19 @@ class Brain:
             i += 1
 
     @staticmethod
+    def _drop_thinking(messages: list):
+        """Removes the thinking blocks of earlier turns. The API binds each block to the exact system prompt, tools
+        and messages it was created with and answers 400 otherwise; between turns the time in the system prompt, the
+        web limits, the skills or the tools change. Within a turn they stay the same and the blocks are kept."""
+        for m in messages:
+            if m["role"] != "assistant" or not isinstance(m["content"], list):
+                continue
+            kept = [b for b in m["content"]
+                    if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))]
+            if len(kept) != len(m["content"]):
+                m["content"] = kept or [{"type": "text", "text": "…"}]
+
+    @staticmethod
     def _drop_pending(messages: list) -> bool:
         """A turn paused by the API (pause_turn) can end with a server tool call that has not run yet; it would
         never get its result once the turn is given up, so it is dropped (completed results stay).
@@ -1727,6 +1740,7 @@ class Brain:
             tools = [t for t in tools if t.get("name") != "hang_up"]
         system = self.system_blocks(language, web=web_ok, exhausted=limits[2] if limits else (),
                                     planning=self.planning(access), channel=channel, access=() if mailbox else access)
+        self._drop_thinking(messages)
         used = self._used(meter)
         try:
             return self._loop(messages, on_sentence, should_abort, access, tools, system, actions, counters,
