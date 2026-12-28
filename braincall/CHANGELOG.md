@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.24.1
+
+Fixed: a conversation could break off with "400 Invalid `signature` in `thinking` block" (#127).
+
+- The API accepts a thinking block only together with the exact system prompt it was created with. The system prompt
+  contains the time, so the next message failed as soon as the minute had changed. Thinking blocks of earlier turns
+  are now removed before each turn, on the phone and in Brain Assist; within a turn they are kept
+
 ## 1.24.0
 
 New: admins can ask what is in the Home Assistant logbook (#124).
